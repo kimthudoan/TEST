@@ -9,226 +9,329 @@
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body class="bg-gray-100 p-4 md:p-6">
-<div id="app" class="max-w-7xl mx-auto bg-white rounded-lg shadow-md p-6">
-    <!-- Chuyển đổi Dịch vụ + Trạng thái + Đăng nhập Admin -->
-    <div class="flex flex-wrap justify-between items-center gap-2 mb-5 pb-4 border-b">
-        <div class="flex flex-wrap gap-2">
-            <button v-for="sv in services" :key="sv.key" @click="switchService(sv.key)"
-                    class="px-5 py-2.5 rounded-lg text-sm font-bold transition flex items-center gap-2 border"
-                    :class="activeService === sv.key ? sv.activeCls : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
-                <span>{{ sv.icon }}</span>
-                <span>{{ sv.label }}</span>
-                <span class="px-2 py-0.5 rounded-full text-xs"
-                      :class="activeService === sv.key ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'">
-                    {{ staffByService[sv.key].length }}
-                </span>
-            </button>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-            <div v-if="syncStatus" class="text-xs font-medium px-3 py-1.5 rounded-full border" :class="syncStatusCls">
-                {{ syncStatus }}
+<div id="app">
+    <!-- MÀN HÌNH XÁC THỰC QUYỀN XEM -->
+    <div v-if="!hasViewAccess" class="min-h-[85vh] flex items-center justify-center p-4">
+        <div class="bg-white rounded-xl shadow-lg max-w-md w-full p-6 border space-y-4">
+            <div class="text-center">
+                <div class="text-3xl mb-1">🔐</div>
+                <h1 class="text-xl font-bold text-gray-800">Hệ thống Event & DVGC</h1>
+                <p class="text-xs text-gray-500 mt-1">Chỉ tài khoản được Admin cho phép hoặc email công ty mới có thể xem dữ liệu.</p>
             </div>
-            <button v-if="!isAdmin" @click="loginErr = ''; loginInput = ''; modal = 'login'"
-                    class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-gray-800 text-white hover:bg-gray-900">
-                🔒 Đăng nhập Admin
-            </button>
-            <button v-else @click="logoutAdmin"
-                    class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200">
-                🔓 Admin (Thoát)
-            </button>
-        </div>
-    </div>
-
-    <!-- Header -->
-    <div class="flex flex-wrap justify-between items-center mb-5 gap-3">
-        <div>
-            <h1 class="text-2xl font-bold text-gray-800">Quản lý Đạt {{ currentService.label }}</h1>
-            <p class="text-xs text-gray-500 mt-0.5">
-                KPI theo nhóm cửa hàng (S–E), tách riêng từng hạng & đợt trợ cấp
-                <span v-if="!isAdmin" class="ml-1 text-amber-700 font-medium">• Chế độ chỉ xem</span>
-            </p>
-        </div>
-        <div class="flex flex-wrap gap-2 text-sm font-medium">
-            <template v-if="isAdmin">
-                <input ref="excelInput" type="file" accept=".xlsx,.xls,.csv" @change="handleExcel" class="hidden">
-                <button @click="$refs.excelInput.click()" class="bg-blue-600 text-white px-3.5 py-2 rounded-md hover:bg-blue-700">📥 Nhập Excel</button>
-            </template>
-            <button @click="exportExcel" class="bg-green-700 text-white px-3.5 py-2 rounded-md hover:bg-green-800">📤 Xuất Excel</button>
-            <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3.5 py-2 rounded-md hover:bg-purple-700">
-                📅 DS Gia hạn <span v-if="isFirstDay && dueList.length" class="ml-1 inline-block w-2 h-2 bg-yellow-300 rounded-full animate-pulse"></span>
-            </button>
-            <button v-if="isAdmin" @click="modal = 'kpi'" class="bg-amber-600 text-white px-3.5 py-2 rounded-md hover:bg-amber-700">⚙️ KPI Nhóm</button>
-            <button v-if="isAdmin" @click="modal = 'store'" class="bg-emerald-600 text-white px-3.5 py-2 rounded-md hover:bg-emerald-700">+ Cửa Hàng</button>
-        </div>
-    </div>
-
-    <!-- Nhắc lịch ngày 1 -->
-    <div v-if="isFirstDay" class="mb-4 p-3 rounded border border-purple-200 bg-purple-50 text-purple-900 text-sm flex flex-wrap justify-between items-center gap-2">
-        <span><b>Ngày 1/{{ selectedMonth }}!</b> Đã có danh sách đến hạn gia hạn {{ currentService.short }} tháng {{ selectedMonth }} — vui lòng làm form trước ngày <b>20/{{ selectedMonth }}</b>.</span>
-        <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3 py-1 rounded text-xs">Xem & sao chép</button>
-    </div>
-
-    <!-- Thông báo import -->
-    <div v-if="notice" class="mb-4 p-3 rounded border text-sm flex justify-between gap-2"
-         :class="notice.err ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-800'">
-        <div><b>{{ notice.title }}</b><div class="text-xs mt-0.5">{{ notice.detail }}</div></div>
-        <button @click="notice = null" class="text-xs font-bold opacity-70 hover:opacity-100">✕</button>
-    </div>
-
-    <!-- Tab theo hạng -->
-    <div class="flex flex-wrap border-b border-gray-200 mb-5 text-sm font-semibold">
-        <button @click="activeTier = 'All'" class="py-2.5 px-5 border-b-2 -mb-px"
-                :class="activeTier === 'All' ? 'border-gray-800 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700'">
-            Tất cả ({{ list.length }})
-        </button>
-        <button v-for="t in tiers" :key="t.key" @click="activeTier = t.key" class="py-2.5 px-5 border-b-2 -mb-px"
-                :class="activeTier === t.key ? t.tabActive : 'border-transparent text-gray-500 hover:text-gray-700'">
-            Hạng {{ t.key }} ({{ countByTier(t.key) }})
-        </button>
-    </div>
-
-    <!-- Bảng thống kê KPI -->
-    <div class="mb-6 bg-gray-50 p-4 rounded-lg border">
-        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-            <h2 class="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                Thống Kê KPI {{ currentService.short }} — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}
-            </h2>
-            <div class="flex items-center gap-2 text-xs">
-                <span class="text-gray-600 font-medium">Lọc nhóm:</span>
-                <select v-model="groupFilter" class="border rounded px-2 py-1 bg-white">
-                    <option value="All">Tất cả nhóm (S–E)</option>
-                    <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
-                </select>
+            <div class="space-y-3 text-sm">
+                <div>
+                    <label class="block font-medium text-gray-700 mb-1">Email của bạn</label>
+                    <input v-model="viewerEmail" @keyup.enter="enterAsViewer" type="email" placeholder="ten@aeonfatasy.vn"
+                           class="w-full border rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div v-if="gateMsg" class="text-xs p-2.5 rounded border"
+                     :class="gateMsgErr ? 'bg-red-50 text-red-700 border-red-200' : 'bg-blue-50 text-blue-700 border-blue-200'">
+                    {{ gateMsg }}
+                </div>
+                <button @click="enterAsViewer" :disabled="gateLoading"
+                        class="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-semibold hover:bg-indigo-700 disabled:opacity-50">
+                    {{ gateLoading ? 'Đang kiểm tra...' : 'Vào xem hệ thống' }}
+                </button>
+                <button v-if="canRequestAccess" @click="requestViewAccess" :disabled="gateLoading"
+                        class="w-full bg-purple-600 text-white py-2 rounded-lg font-medium hover:bg-purple-700 disabled:opacity-50">
+                    📩 Gửi yêu cầu Admin duyệt quyền xem
+                </button>
+            </div>
+            <div class="border-t pt-3 text-center">
+                <button @click="showGateAdmin = !showGateAdmin" class="text-xs text-gray-500 hover:text-gray-800 underline">
+                    {{ showGateAdmin ? 'Ẩn đăng nhập Admin' : 'Bạn là Admin? Đăng nhập trực tiếp' }}
+                </button>
+                <div v-if="showGateAdmin" class="mt-3 flex gap-2">
+                    <input v-model="loginInput" @keyup.enter="loginAdminFromGate" type="password" placeholder="Mật khẩu Admin..."
+                           class="flex-1 border rounded-lg p-2 text-sm">
+                    <button @click="loginAdminFromGate" :disabled="loginLoading"
+                            class="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-900">
+                        Vào
+                    </button>
+                </div>
             </div>
         </div>
-        <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-sm bg-white">
-                <thead>
-                    <tr class="bg-gray-100 border-b">
-                        <th class="p-3 font-semibold text-gray-700">Cửa Hàng</th>
-                        <th class="p-3 font-semibold text-gray-700 w-24 text-center">Nhóm</th>
-                        <th v-for="t in visibleTiers" :key="t.key" class="p-3 font-semibold" :class="t.head">Hạng {{ t.key }} (Thực / KPI)</th>
-                        <th v-if="activeTier === 'All'" class="p-3 font-semibold text-gray-900 bg-gray-100">Tổng (Thực / KPI)</th>
+    </div>
+
+    <!-- GIAO DIỆN CHÍNH -->
+    <div v-else class="max-w-7xl mx-auto bg-white rounded-lg shadow-md p-6">
+        <!-- Chuyển đổi Dịch vụ + Trạng thái + Admin -->
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-5 pb-4 border-b">
+            <div class="flex flex-wrap gap-2">
+                <button v-for="sv in services" :key="sv.key" @click="switchService(sv.key)"
+                        class="px-5 py-2.5 rounded-lg text-sm font-bold transition flex items-center gap-2 border"
+                        :class="activeService === sv.key ? sv.activeCls : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
+                    <span>{{ sv.icon }}</span>
+                    <span>{{ sv.label }}</span>
+                    <span class="px-2 py-0.5 rounded-full text-xs"
+                          :class="activeService === sv.key ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'">
+                        {{ staffByService[sv.key].length }}
+                    </span>
+                </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <div v-if="syncStatus" class="text-xs font-medium px-3 py-1.5 rounded-full border" :class="syncStatusCls">
+                    {{ syncStatus }}
+                </div>
+                <button v-if="isAdmin" @click="newAccessEmail = ''; modal = 'access'"
+                        class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200">
+                    🛡️ Quyền xem <span v-if="access.pending.length" class="ml-1 px-1.5 py-0.5 rounded-full bg-red-600 text-white">{{ access.pending.length }}</span>
+                </button>
+                <button v-if="!isAdmin" @click="loginErr = ''; loginInput = ''; modal = 'login'"
+                        class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-gray-800 text-white hover:bg-gray-900">
+                    🔒 Admin
+                </button>
+                <button v-else @click="logoutAdmin"
+                        class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200">
+                    🔓 Thoát Admin
+                </button>
+                <button @click="logoutViewer" class="text-xs px-2.5 py-1.5 rounded-full border text-gray-600 hover:bg-gray-100">
+                    Đăng xuất
+                </button>
+            </div>
+        </div>
+
+        <!-- Header -->
+        <div class="flex flex-wrap justify-between items-center mb-5 gap-3">
+            <div>
+                <h1 class="text-2xl font-bold text-gray-800">Quản lý Đạt {{ currentService.label }}</h1>
+                <p class="text-xs text-gray-500 mt-0.5">
+                    KPI theo nhóm cửa hàng (S–E), tách riêng từng hạng & đợt trợ cấp
+                    <span v-if="!isAdmin" class="ml-1 text-amber-700 font-medium">• Chế độ chỉ xem ({{ viewerEmail }})</span>
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-2 text-sm font-medium">
+                <template v-if="isAdmin">
+                    <input ref="excelInput" type="file" accept=".xlsx,.xls,.csv" @change="handleExcel" class="hidden">
+                    <button @click="$refs.excelInput.click()" class="bg-blue-600 text-white px-3.5 py-2 rounded-md hover:bg-blue-700">📥 Nhập Excel</button>
+                </template>
+                <button @click="exportExcel" class="bg-green-700 text-white px-3.5 py-2 rounded-md hover:bg-green-800">📤 Xuất Excel</button>
+                <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3.5 py-2 rounded-md hover:bg-purple-700">
+                    📅 DS Gia hạn <span v-if="isFirstDay && dueList.length" class="ml-1 inline-block w-2 h-2 bg-yellow-300 rounded-full animate-pulse"></span>
+                </button>
+                <button v-if="isAdmin" @click="modal = 'kpi'" class="bg-amber-600 text-white px-3.5 py-2 rounded-md hover:bg-amber-700">⚙️ KPI Nhóm</button>
+                <button v-if="isAdmin" @click="modal = 'store'" class="bg-emerald-600 text-white px-3.5 py-2 rounded-md hover:bg-emerald-700">+ Cửa Hàng</button>
+            </div>
+        </div>
+
+        <!-- Nhắc lịch ngày 1 -->
+        <div v-if="isFirstDay" class="mb-4 p-3 rounded border border-purple-200 bg-purple-50 text-purple-900 text-sm flex flex-wrap justify-between items-center gap-2">
+            <span><b>Ngày 1/{{ selectedMonth }}!</b> Đã có danh sách đến hạn gia hạn {{ currentService.short }} tháng {{ selectedMonth }} — vui lòng làm form trước ngày <b>20/{{ selectedMonth }}</b>.</span>
+            <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3 py-1 rounded text-xs">Xem & sao chép</button>
+        </div>
+
+        <!-- Thông báo import -->
+        <div v-if="notice" class="mb-4 p-3 rounded border text-sm flex justify-between gap-2"
+             :class="notice.err ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-800'">
+            <div><b>{{ notice.title }}</b><div class="text-xs mt-0.5">{{ notice.detail }}</div></div>
+            <button @click="notice = null" class="text-xs font-bold opacity-70 hover:opacity-100">✕</button>
+        </div>
+
+        <!-- Tab theo hạng -->
+        <div class="flex flex-wrap border-b border-gray-200 mb-5 text-sm font-semibold">
+            <button @click="activeTier = 'All'" class="py-2.5 px-5 border-b-2 -mb-px"
+                    :class="activeTier === 'All' ? 'border-gray-800 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700'">
+                Tất cả ({{ list.length }})
+            </button>
+            <button v-for="t in tiers" :key="t.key" @click="activeTier = t.key" class="py-2.5 px-5 border-b-2 -mb-px"
+                    :class="activeTier === t.key ? t.tabActive : 'border-transparent text-gray-500 hover:text-gray-700'">
+                Hạng {{ t.key }} ({{ countByTier(t.key) }})
+            </button>
+        </div>
+
+        <!-- Bảng thống kê KPI -->
+        <div class="mb-6 bg-gray-50 p-4 rounded-lg border">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                <h2 class="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                    Thống Kê KPI {{ currentService.short }} — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}
+                </h2>
+                <div class="flex items-center gap-2 text-xs">
+                    <span class="text-gray-600 font-medium">Lọc nhóm:</span>
+                    <select v-model="groupFilter" class="border rounded px-2 py-1 bg-white">
+                        <option value="All">Tất cả nhóm (S–E)</option>
+                        <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
+                    </select>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-sm bg-white">
+                    <thead>
+                        <tr class="bg-gray-100 border-b">
+                            <th class="p-3 font-semibold text-gray-700">Cửa Hàng</th>
+                            <th class="p-3 font-semibold text-gray-700 w-24 text-center">Nhóm</th>
+                            <th v-for="t in visibleTiers" :key="t.key" class="p-3 font-semibold" :class="t.head">Hạng {{ t.key }} (Thực / KPI)</th>
+                            <th v-if="activeTier === 'All'" class="p-3 font-semibold text-gray-900 bg-gray-100">Tổng (Thực / KPI)</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                        <tr v-for="st in filteredStores" :key="st" class="hover:bg-gray-50">
+                            <td class="p-3 font-medium text-gray-800">{{ st }}</td>
+                            <td class="p-3 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold" :class="groupBadge(getGroup(st))">{{ getGroup(st) }}</span></td>
+                            <td v-for="t in visibleTiers" :key="t.key" class="p-3 font-bold" :class="t.cell">
+                                <span :class="stat(st, t.key) >= kpi(st, t.key) ? 'text-green-600' : 'text-red-600'">{{ stat(st, t.key) }}</span>
+                                / <span class="text-gray-500 font-normal">{{ kpi(st, t.key) }}</span>
+                            </td>
+                            <td v-if="activeTier === 'All'" class="p-3 font-bold bg-gray-50">
+                                <span :class="total(st, 'stat') >= total(st, 'kpi') ? 'text-green-600' : 'text-red-600'">{{ total(st, 'stat') }}</span>
+                                / <span class="text-gray-600">{{ total(st, 'kpi') }}</span>
+                            </td>
+                        </tr>
+                        <tr v-if="!filteredStores.length">
+                            <td :colspan="visibleTiers.length + (activeTier === 'All' ? 3 : 2)" class="p-4 text-center text-gray-400">Không có cửa hàng thuộc nhóm {{ groupFilter }}.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Thanh tiêu đề & bộ lọc -->
+        <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+            <h2 class="text-lg font-semibold text-gray-800">Danh sách nhân viên ({{ currentService.short }}) — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}</h2>
+            <button v-if="isAdmin" @click="openEmp()" class="bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 text-sm">+ Thêm nhân viên</button>
+        </div>
+        <div class="flex flex-wrap gap-3 mb-4 bg-gray-50 p-3 rounded-lg border text-sm">
+            <select v-model="storeFilter" class="rounded border p-2 min-w-[200px] bg-white">
+                <option value="All">Tất cả cửa hàng</option>
+                <option v-for="st in stores" :key="st" :value="st">{{ st }} (Nhóm {{ getGroup(st) }})</option>
+            </select>
+            <select v-model="phaseFilter" class="rounded border p-2 min-w-[220px] bg-white">
+                <option value="All">Tất cả đợt trợ cấp</option>
+                <option value="1">Đang nhận trợ cấp thi (Đợt 1)</option>
+                <option value="2">Đang nhận trợ cấp 1 (Đợt 2)</option>
+                <option value="3">Đang nhận trợ cấp 2 (Đợt 3)</option>
+            </select>
+            <div class="flex items-center gap-1.5 bg-white border rounded px-2 py-1">
+                <label class="flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap text-purple-700 font-medium">
+                    <input type="checkbox" v-model="onlyDue" class="accent-purple-600">
+                    Đến hạn gia hạn tháng:
+                </label>
+                <input v-model="renewalMonth" type="month" class="border rounded px-1.5 py-0.5 text-xs">
+            </div>
+            <input v-model="q" placeholder="Tìm tên, số form hoặc ghi chú..." class="flex-1 min-w-[220px] rounded border p-2">
+        </div>
+
+        <!-- Bảng nhân viên -->
+        <div class="overflow-x-auto border rounded-lg">
+            <table class="min-w-full divide-y divide-gray-200 text-sm">
+                <thead class="bg-gray-50 text-xs font-medium text-gray-500 uppercase">
+                    <tr>
+                        <th class="px-4 py-3 text-left">Nhân viên</th>
+                        <th class="px-4 py-3 text-left">Cửa hàng / Nhóm</th>
+                        <th class="px-4 py-3 text-left">Hạng</th>
+                        <th class="px-4 py-3 text-left">Ảnh (3×4)</th>
+                        <th class="px-4 py-3 text-left">Trạng thái</th>
+                        <th class="px-4 py-3 text-left">Giai đoạn gia hạn</th>
+                        <th class="px-4 py-3 text-left min-w-[180px]">Ghi chú</th>
+                        <th v-if="isAdmin" class="px-4 py-3 text-left">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y">
-                    <tr v-for="st in filteredStores" :key="st" class="hover:bg-gray-50">
-                        <td class="p-3 font-medium text-gray-800">{{ st }}</td>
-                        <td class="p-3 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold" :class="groupBadge(getGroup(st))">{{ getGroup(st) }}</span></td>
-                        <td v-for="t in visibleTiers" :key="t.key" class="p-3 font-bold" :class="t.cell">
-                            <span :class="stat(st, t.key) >= kpi(st, t.key) ? 'text-green-600' : 'text-red-600'">{{ stat(st, t.key) }}</span>
-                            / <span class="text-gray-500 font-normal">{{ kpi(st, t.key) }}</span>
+                <tbody class="divide-y bg-white">
+                    <tr v-if="!filtered.length"><td :colspan="isAdmin ? 8 : 7" class="px-6 py-8 text-center text-gray-500">Chưa có nhân viên nào phù hợp bộ lọc.</td></tr>
+                    <tr v-for="e in filtered" :key="e.id" :class="{'bg-red-50': !e.isActive}">
+                        <td class="px-4 py-3">
+                            <div class="font-medium text-gray-900">{{ e.name }}</div>
+                            <div class="text-xs text-gray-500">Số form: <b>{{ e.code }}</b></div>
+                            <a v-if="e.kintoneLink" :href="e.kintoneLink" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-600 hover:underline">Xem bài Kintone ↗</a>
                         </td>
-                        <td v-if="activeTier === 'All'" class="p-3 font-bold bg-gray-50">
-                            <span :class="total(st, 'stat') >= total(st, 'kpi') ? 'text-green-600' : 'text-red-600'">{{ total(st, 'stat') }}</span>
-                            / <span class="text-gray-600">{{ total(st, 'kpi') }}</span>
+                        <td class="px-4 py-3 text-gray-700">
+                            <div>{{ e.store }}</div>
+                            <span class="px-1.5 py-0.5 rounded text-[11px] font-bold" :class="groupBadge(getGroup(e.store))">Nhóm {{ getGroup(e.store) }}</span>
                         </td>
-                    </tr>
-                    <tr v-if="!filteredStores.length">
-                        <td :colspan="visibleTiers.length + (activeTier === 'All' ? 3 : 2)" class="p-4 text-center text-gray-400">Không có cửa hàng thuộc nhóm {{ groupFilter }}.</td>
+                        <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs font-semibold" :class="tierObj(e.tier).badge">{{ e.tier }}</span></td>
+                        <td class="px-4 py-3">
+                            <img v-if="e.imageSrc" :src="e.imageSrc" @click="zoomImg = e.imageSrc; modal = 'zoom'"
+                                 title="Bấm để xem ảnh 3×4" class="w-12 h-16 rounded-md object-cover object-top border cursor-zoom-in hover:scale-105 transition">
+                            <div v-else class="w-12 h-16 rounded-md bg-gray-200 flex items-center justify-center text-[10px] text-gray-500 font-bold">3×4</div>
+                        </td>
+                        <td class="px-4 py-3 font-semibold" :class="e.isActive ? 'text-green-600' : 'text-red-600'">
+                            {{ e.isActive ? 'Đang hưởng' : 'Ngưng trợ cấp' }}
+                        </td>
+                        <td class="px-4 py-3">
+                            <div class="font-semibold text-gray-800">Đợt {{ e.phase }}/3: <span class="font-normal text-gray-600">{{ phases[e.phase] }}</span></div>
+                            <div class="text-xs text-blue-700 bg-blue-50 inline-block px-2 py-0.5 rounded mt-1 border border-blue-100">
+                                🗓 {{ formatPeriod(e.startDate, e.months || 3) }} ({{ e.months || 3 }}T)
+                            </div>
+                        </td>
+                        <td class="px-4 py-3">
+                            <textarea v-model="e.note" :readonly="!isAdmin" rows="2" :placeholder="isAdmin ? 'Nhập ghi chú...' : ''"
+                                      class="w-full min-w-[160px] text-xs border rounded p-1.5 resize-y"
+                                      :class="isAdmin ? 'bg-white focus:outline-none focus:ring-1 focus:ring-blue-400' : 'bg-gray-50 text-gray-600 cursor-default'"></textarea>
+                        </td>
+                        <td v-if="isAdmin" class="px-4 py-3">
+                            <div class="flex flex-wrap gap-1 text-xs">
+                                <button @click="toggleStatus(e)" class="px-2 py-1 rounded border font-medium"
+                                        :class="e.isActive ? 'bg-red-100 text-red-700 border-red-200' : 'bg-green-100 text-green-700 border-green-200'">
+                                    {{ e.isActive ? 'Ngưng trợ cấp' : 'Kích hoạt lại' }}
+                                </button>
+                                <button v-if="e.isActive && e.phase < 3" @click="renew(e)" class="px-2 py-1 rounded bg-blue-100 text-blue-700 border border-blue-200 font-medium">
+                                    Sang Đợt {{ e.phase + 1 }}
+                                </button>
+                                <button @click="openEmp(e)" class="px-2 py-1 rounded bg-gray-100 text-gray-700 font-medium">Sửa</button>
+                                <button @click="delEmp(e.id)" title="Xóa ngay" class="px-2 py-1 rounded text-gray-400 hover:text-red-700">✕</button>
+                            </div>
+                        </td>
                     </tr>
                 </tbody>
             </table>
         </div>
-        <p class="text-xs text-gray-500 mt-2">* KPI lấy theo <b>Nhóm (S–E)</b> riêng của từng dịch vụ. Tự lọc trùng <b>Số form</b> & <b>ảnh</b>, tự trừ cột <b>Thực</b> khi ngưng trợ cấp.</p>
     </div>
 
-    <!-- Thanh tiêu đề & bộ lọc -->
-    <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
-        <h2 class="text-lg font-semibold text-gray-800">Danh sách nhân viên ({{ currentService.short }}) — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}</h2>
-        <button v-if="isAdmin" @click="openEmp()" class="bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 text-sm">+ Thêm nhân viên</button>
-    </div>
-    <div class="flex flex-wrap gap-3 mb-4 bg-gray-50 p-3 rounded-lg border text-sm">
-        <select v-model="storeFilter" class="rounded border p-2 min-w-[200px] bg-white">
-            <option value="All">Tất cả cửa hàng</option>
-            <option v-for="st in stores" :key="st" :value="st">{{ st }} (Nhóm {{ getGroup(st) }})</option>
-        </select>
-        <select v-model="phaseFilter" class="rounded border p-2 min-w-[220px] bg-white">
-            <option value="All">Tất cả đợt trợ cấp</option>
-            <option value="1">Đang nhận trợ cấp thi (Đợt 1)</option>
-            <option value="2">Đang nhận trợ cấp 1 (Đợt 2)</option>
-            <option value="3">Đang nhận trợ cấp 2 (Đợt 3)</option>
-        </select>
-        <div class="flex items-center gap-1.5 bg-white border rounded px-2 py-1">
-            <label class="flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap text-purple-700 font-medium">
-                <input type="checkbox" v-model="onlyDue" class="accent-purple-600">
-                Đến hạn gia hạn tháng:
+    <!-- MODAL: Quản lý quyền xem (Admin) -->
+    <div v-if="modal === 'access' && isAdmin" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto text-sm space-y-4">
+            <h2 class="text-lg font-bold text-gray-800">🛡️ Quản lý Quyền xem Trang web</h2>
+            <label class="flex items-center gap-2 p-2.5 rounded border bg-indigo-50 border-indigo-200 cursor-pointer">
+                <input type="checkbox" v-model="access.allowDomain" @change="saveAccess" class="accent-indigo-600">
+                <span>Tự động cho phép tất cả email đuôi <b>@aeonfatasy.vn</b> (trừ email bị chặn)</span>
             </label>
-            <input v-model="renewalMonth" type="month" class="border rounded px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-purple-400">
-        </div>
-        <input v-model="q" placeholder="Tìm tên, số form hoặc ghi chú..." class="flex-1 min-w-[220px] rounded border p-2">
-    </div>
 
-    <!-- Bảng nhân viên -->
-    <div class="overflow-x-auto border rounded-lg">
-        <table class="min-w-full divide-y divide-gray-200 text-sm">
-            <thead class="bg-gray-50 text-xs font-medium text-gray-500 uppercase">
-                <tr>
-                    <th class="px-4 py-3 text-left">Nhân viên</th>
-                    <th class="px-4 py-3 text-left">Cửa hàng / Nhóm</th>
-                    <th class="px-4 py-3 text-left">Hạng</th>
-                    <th class="px-4 py-3 text-left">Ảnh (3×4)</th>
-                    <th class="px-4 py-3 text-left">Trạng thái</th>
-                    <th class="px-4 py-3 text-left">Giai đoạn gia hạn</th>
-                    <th class="px-4 py-3 text-left min-w-[180px]">Ghi chú</th>
-                    <th v-if="isAdmin" class="px-4 py-3 text-left">Thao tác</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y bg-white">
-                <tr v-if="!filtered.length"><td :colspan="isAdmin ? 8 : 7" class="px-6 py-8 text-center text-gray-500">Chưa có nhân viên nào phù hợp bộ lọc.</td></tr>
-                <tr v-for="e in filtered" :key="e.id" :class="{'bg-red-50': !e.isActive}">
-                    <td class="px-4 py-3">
-                        <div class="font-medium text-gray-900">{{ e.name }}</div>
-                        <div class="text-xs text-gray-500">Số form: <b>{{ e.code }}</b></div>
-                        <a v-if="e.kintoneLink" :href="e.kintoneLink" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-600 hover:underline">Xem bài Kintone ↗</a>
-                    </td>
-                    <td class="px-4 py-3 text-gray-700">
-                        <div>{{ e.store }}</div>
-                        <span class="px-1.5 py-0.5 rounded text-[11px] font-bold" :class="groupBadge(getGroup(e.store))">Nhóm {{ getGroup(e.store) }}</span>
-                    </td>
-                    <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs font-semibold" :class="tierObj(e.tier).badge">{{ e.tier }}</span></td>
-                    <td class="px-4 py-3">
-                        <img v-if="e.imageSrc" :src="e.imageSrc" @click="zoomImg = e.imageSrc; modal = 'zoom'"
-                             title="Bấm để xem ảnh 3×4" class="w-12 h-16 rounded-md object-cover object-top border cursor-zoom-in hover:scale-105 transition">
-                        <div v-else class="w-12 h-16 rounded-md bg-gray-200 flex items-center justify-center text-[10px] text-gray-500 font-bold">3×4</div>
-                    </td>
-                    <td class="px-4 py-3 font-semibold" :class="e.isActive ? 'text-green-600' : 'text-red-600'">
-                        {{ e.isActive ? 'Đang hưởng' : 'Ngưng trợ cấp' }}
-                    </td>
-                    <td class="px-4 py-3">
-                        <div class="font-semibold text-gray-800">Đợt {{ e.phase }}/3: <span class="font-normal text-gray-600">{{ phases[e.phase] }}</span></div>
-                        <div class="text-xs text-blue-700 bg-blue-50 inline-block px-2 py-0.5 rounded mt-1 border border-blue-100">
-                            🗓 {{ formatPeriod(e.startDate, e.months || 3) }} ({{ e.months || 3 }}T)
-                        </div>
-                    </td>
-                    <td class="px-4 py-3">
-                        <textarea v-model="e.note" :readonly="!isAdmin" rows="2" :placeholder="isAdmin ? 'Nhập ghi chú...' : ''"
-                                  class="w-full min-w-[160px] text-xs border rounded p-1.5 resize-y"
-                                  :class="isAdmin ? 'bg-white focus:outline-none focus:ring-1 focus:ring-blue-400' : 'bg-gray-50 text-gray-600 cursor-default'"></textarea>
-                    </td>
-                    <td v-if="isAdmin" class="px-4 py-3">
-                        <div class="flex flex-wrap gap-1 text-xs">
-                            <button @click="toggleStatus(e)" class="px-2 py-1 rounded border font-medium"
-                                    :class="e.isActive ? 'bg-red-100 text-red-700 border-red-200' : 'bg-green-100 text-green-700 border-green-200'">
-                                {{ e.isActive ? 'Ngưng trợ cấp' : 'Kích hoạt lại' }}
-                            </button>
-                            <button v-if="e.isActive && e.phase < 3" @click="renew(e)" class="px-2 py-1 rounded bg-blue-100 text-blue-700 border border-blue-200 font-medium">
-                                Sang Đợt {{ e.phase + 1 }}
-                            </button>
-                            <button @click="openEmp(e)" class="px-2 py-1 rounded bg-gray-100 text-gray-700 font-medium">Sửa</button>
-                            <button @click="delEmp(e.id)" class="px-2 py-1 rounded text-gray-400 hover:text-red-700">✕</button>
-                        </div>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
+            <div>
+                <div class="font-semibold text-gray-700 mb-1">Chờ duyệt ({{ access.pending.length }})</div>
+                <div v-if="!access.pending.length" class="text-xs text-gray-400">Không có yêu cầu nào đang chờ.</div>
+                <div v-for="em in access.pending" :key="'p-'+em" class="flex justify-between items-center p-2 border rounded mb-1 bg-yellow-50">
+                    <span class="truncate">{{ em }}</span>
+                    <div class="flex gap-1 text-xs">
+                        <button @click="approveEmail(em)" class="bg-green-600 text-white px-2.5 py-1 rounded">Duyệt</button>
+                        <button @click="blockEmail(em)" class="bg-red-600 text-white px-2.5 py-1 rounded">Chặn</button>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <div class="font-semibold text-gray-700 mb-1">Đã cho phép ({{ access.approved.length }})</div>
+                <div class="flex gap-2 mb-2">
+                    <input v-model="newAccessEmail" @keyup.enter="addApprovedEmail" placeholder="Thêm email được phép xem..." class="flex-1 border rounded p-2">
+                    <button @click="addApprovedEmail" class="bg-emerald-600 text-white px-3 py-2 rounded">Thêm</button>
+                </div>
+                <div v-for="em in access.approved" :key="'a-'+em" class="flex justify-between items-center p-2 border rounded mb-1">
+                    <span class="truncate">{{ em }}</span>
+                    <div class="flex gap-1 text-xs">
+                        <button @click="blockEmail(em)" class="text-red-600 px-2 py-1 border border-red-200 rounded hover:bg-red-50">Chặn</button>
+                        <button @click="removeApprovedEmail(em)" class="text-gray-500 px-2 py-1 rounded hover:bg-gray-100">Gỡ</button>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <div class="font-semibold text-red-700 mb-1">Danh sách bị chặn / không cho xem ({{ access.blocked.length }})</div>
+                <div class="flex gap-2 mb-2">
+                    <input v-model="newBlockedEmail" @keyup.enter="addBlockedEmail" placeholder="Chặn email (vd: ten@aeonfatasy.vn)..." class="flex-1 border rounded p-2">
+                    <button @click="addBlockedEmail" class="bg-red-600 text-white px-3 py-2 rounded">Chặn</button>
+                </div>
+                <div v-for="em in access.blocked" :key="'b-'+em" class="flex justify-between items-center p-2 border rounded mb-1 bg-red-50">
+                    <span class="truncate text-red-800">{{ em }}</span>
+                    <button @click="unblockEmail(em)" class="text-xs bg-white border px-2 py-1 rounded hover:bg-gray-100">Bỏ chặn</button>
+                </div>
+            </div>
+
+            <div class="text-right"><button @click="modal = null" class="bg-gray-200 px-4 py-2 rounded">Đóng</button></div>
+        </div>
     </div>
 
     <!-- MODAL: Đăng nhập Admin -->
     <div v-if="modal === 'login'" @click="modal = null" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
         <div @click.stop class="bg-white rounded-lg max-w-sm w-full p-6 shadow-xl text-sm space-y-3">
             <h2 class="text-lg font-bold text-gray-800">🔒 Đăng nhập Quản trị (Admin)</h2>
-            <p class="text-xs text-gray-500">Nhập mật khẩu để mở khóa Thêm cửa hàng, Chỉnh KPI, Thêm/Sửa nhân viên và Nhập Excel.</p>
             <input v-model="loginInput" @keyup.enter="loginAdmin" type="password" placeholder="Nhập mật khẩu Admin..."
                    class="w-full border rounded p-2 focus:outline-none focus:ring-2 focus:ring-gray-700">
             <div v-if="loginErr" class="text-xs text-red-600 font-medium">{{ loginErr }}</div>
@@ -245,8 +348,7 @@
     <div v-if="modal === 'store' && isAdmin" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-lg max-w-lg w-full p-6 shadow-xl text-sm">
             <h2 class="text-lg font-bold mb-1">Quản lý Cửa Hàng & Nhóm KPI ({{ stores.length }})</h2>
-            <p class="text-xs text-gray-500 mb-3">Dùng chung cho cả Event & DVGC. Gán mỗi cửa hàng vào nhóm S, A, B, C, D hoặc E.</p>
-            <div class="flex gap-2 mb-3">
+            <div class="flex gap-2 mb-3 mt-2">
                 <input v-model="newStore" @keyup.enter="addStore" placeholder="Tên cửa hàng mới..." class="flex-1 border rounded p-2">
                 <select v-model="newStoreGroup" class="border rounded p-2 bg-white font-semibold">
                     <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
@@ -310,8 +412,7 @@
     <div v-if="modal === 'kpi' && isAdmin" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-lg max-w-2xl w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto">
             <h2 class="text-lg font-bold mb-1">Thiết Lập KPI {{ currentService.short }} Theo Nhóm Cửa Hàng</h2>
-            <p class="text-xs text-gray-500 mb-4">Chỉ tiêu riêng cho <b>{{ currentService.label }}</b> — mỗi nhóm S–E có KPI cho Đồng, Bạc, Vàng</p>
-            <div class="space-y-3">
+            <div class="space-y-3 mt-3">
                 <div v-for="g in groups" :key="g" class="border rounded p-3 bg-gray-50">
                     <div class="flex justify-between items-center mb-2">
                         <span class="px-2 py-0.5 rounded text-xs font-bold" :class="groupBadge(g)">Nhóm {{ g }}</span>
@@ -371,14 +472,6 @@ const TIERS = [
     { key: 'Vàng', en: 'Gold',   sheet: 'Hang_Vang', head: 'text-yellow-800 bg-yellow-50/50', cell: 'bg-yellow-50/30', lbl: 'text-yellow-700', badge: 'bg-yellow-100 text-yellow-800', tabActive: 'border-yellow-600 text-yellow-700' }
 ];
 const PHASES = { 1: 'Gia hạn thi', 2: 'Gia hạn form 1', 3: 'Gia hạn form 2' };
-const LS = {
-    stores: 'app_final_stores_v2',
-    storeGroups: 'app_final_store_groups_v1',
-    event: 'app_final_event_v2',
-    dvgc: 'app_final_dvgc_v1',
-    eventKpis: 'app_final_group_kpis_v1',
-    dvgcKpis: 'app_final_dvgc_group_kpis_v1'
-};
 const defKpis = () => ({ S: { Đồng: 3, Bạc: 2, Vàng: 1 }, A: { Đồng: 2, Bạc: 2, Vàng: 1 }, B: { Đồng: 2, Bạc: 1, Vàng: 1 }, C: { Đồng: 1, Bạc: 1, Vàng: 0 }, D: { Đồng: 1, Bạc: 0, Vàng: 0 }, E: { Đồng: 0, Bạc: 0, Vàng: 0 } });
 const today = () => new Date().toISOString().split('T')[0];
 const fmt = (y, m, d) => `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
@@ -392,17 +485,17 @@ Vue.createApp({
     data() {
         const now = new Date();
         return {
+            hasViewAccess: false, viewerEmail: localStorage.getItem('viewer_email') || '',
+            gateMsg: '', gateMsgErr: false, gateLoading: false, canRequestAccess: false, showGateAdmin: false,
+            access: { allowDomain: true, approved: [], pending: [], blocked: [] },
+            newAccessEmail: '', newBlockedEmail: '',
             services: SERVICES, activeService: 'event',
             groups: GROUPS, tiers: TIERS, phases: PHASES, activeTier: 'All', modal: null, isEdit: false, notice: null, copied: false, zoomImg: '',
             syncStatus: '', syncState: 'idle',
             isAdmin: false, adminPass: '', loginInput: '', loginErr: '', loginLoading: false,
-            stores: ['Cửa hàng Hà Đông', 'Cửa hàng Cầu Giấy', 'Cửa hàng Quận 1'],
-            storeGroups: { 'Cửa hàng Hà Đông': 'A', 'Cửa hàng Cầu Giấy': 'B', 'Cửa hàng Quận 1': 'S' },
+            stores: [], storeGroups: {},
             groupKpisByService: { event: defKpis(), dvgc: defKpis() },
-            staffByService: {
-                event: [{ id: 2, name: 'Trần Thị B', code: '102', store: 'Cửa hàng Cầu Giấy', tier: 'Bạc', phase: 2, months: 3, startDate: '2026-10-01', isActive: true, kintoneLink: '', note: '', imageSrc: '' }],
-                dvgc: []
-            },
+            staffByService: { event: [], dvgc: [] },
             groupFilter: 'All', storeFilter: 'All', phaseFilter: 'All', onlyDue: false, q: '', newStore: '', newStoreGroup: 'C', form: {},
             renewalMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
         };
@@ -454,72 +547,126 @@ Vue.createApp({
             )].join('\n\n');
         }
     },
-    async mounted() {
-        const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-        if (read(LS.stores)) this.stores = read(LS.stores);
-        if (read(LS.storeGroups)) this.storeGroups = read(LS.storeGroups);
-        if (read(LS.event)) this.staffByService.event = this.dedupe(read(LS.event)).map(e => ({ note: '', ...e }));
-        if (read(LS.dvgc)) this.staffByService.dvgc = this.dedupe(read(LS.dvgc)).map(e => ({ note: '', ...e }));
-        if (read(LS.eventKpis)) this.groupKpisByService.event = { ...defKpis(), ...read(LS.eventKpis) };
-        if (read(LS.dvgcKpis)) this.groupKpisByService.dvgc = { ...defKpis(), ...read(LS.dvgcKpis) };
-        this.syncGroups();
-
-        if (API_URL && API_URL.startsWith('https://')) {
-            this.syncState = 'loading';
-            this.syncStatus = '⏳ Đang tải từ Google Sheets...';
-            try {
-                const res = await fetch(API_URL);
-                const json = await res.json();
-                const d = json.data || {};
-                this._loadingCloud = true;
-                if (d.stores) this.stores = d.stores;
-                if (d.storeGroups) this.storeGroups = d.storeGroups;
-                if (d.event) this.staffByService.event = this.dedupe(d.event).map(e => ({ note: '', ...e }));
-                if (d.dvgc) this.staffByService.dvgc = this.dedupe(d.dvgc).map(e => ({ note: '', ...e }));
-                if (d.eventKpis) this.groupKpisByService.event = { ...defKpis(), ...d.eventKpis };
-                if (d.dvgcKpis) this.groupKpisByService.dvgc = { ...defKpis(), ...d.dvgcKpis };
-                this.syncGroups();
-                this.syncState = 'ok';
-                this.syncStatus = '✅ Đã đồng bộ Google Sheets';
-                setTimeout(() => { this._loadingCloud = false; }, 300);
-            } catch (err) {
-                console.warn('Chưa tải được dữ liệu Google Sheets:', err);
-                this.syncState = 'err';
-                this.syncStatus = '⚠️ Chưa kết nối được Sheet';
-            }
-        }
-        if (this.isFirstDay) { this.copied = false; this.modal = 'renewal'; }
+    mounted() {
+        if (this.viewerEmail) this.enterAsViewer();
     },
     watch: {
-        stores: { deep: true, handler(v) { localStorage.setItem(LS.stores, JSON.stringify(v)); this.syncGroups(); this.saveCloud('stores', v); } },
-        storeGroups: { deep: true, handler(v) { localStorage.setItem(LS.storeGroups, JSON.stringify(v)); this.saveCloud('storeGroups', v); } },
-        'groupKpisByService.event': { deep: true, handler(v) { localStorage.setItem(LS.eventKpis, JSON.stringify(v)); this.saveCloud('eventKpis', v); } },
-        'groupKpisByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgcKpis, JSON.stringify(v)); this.saveCloud('dvgcKpis', v); } },
-        'staffByService.event': { deep: true, handler(v) { localStorage.setItem(LS.event, JSON.stringify(v)); this.saveCloud('event', v); } },
-        'staffByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgc, JSON.stringify(v)); this.saveCloud('dvgc', v); } }
+        stores: { deep: true, handler(v) { this.syncGroups(); this.saveCloud('stores', v); } },
+        storeGroups: { deep: true, handler(v) { this.saveCloud('storeGroups', v); } },
+        'groupKpisByService.event': { deep: true, handler(v) { this.saveCloud('eventKpis', v); } },
+        'groupKpisByService.dvgc':  { deep: true, handler(v) { this.saveCloud('dvgcKpis', v); } },
+        'staffByService.event': { deep: true, handler(v) { this.saveCloud('event', v); } },
+        'staffByService.dvgc':  { deep: true, handler(v) { this.saveCloud('dvgc', v); } }
     },
     methods: {
+        async apiPost(payload) {
+            return fetch(API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            }).then(r => r.json());
+        },
+        applyData(d) {
+            this._loadingCloud = true;
+            if (d.stores) this.stores = d.stores;
+            if (d.storeGroups) this.storeGroups = d.storeGroups;
+            if (d.event) this.staffByService.event = this.dedupe(d.event).map(e => ({ note: '', ...e }));
+            if (d.dvgc) this.staffByService.dvgc = this.dedupe(d.dvgc).map(e => ({ note: '', ...e }));
+            if (d.eventKpis) this.groupKpisByService.event = { ...defKpis(), ...d.eventKpis };
+            if (d.dvgcKpis) this.groupKpisByService.dvgc = { ...defKpis(), ...d.dvgcKpis };
+            this.syncGroups();
+            this.syncState = 'ok';
+            this.syncStatus = '✅ Đã đồng bộ Google Sheets';
+            setTimeout(() => { this._loadingCloud = false; }, 300);
+        },
+        async enterAsViewer() {
+            const em = String(this.viewerEmail || '').trim().toLowerCase();
+            if (!em || !em.includes('@')) {
+                this.gateMsgErr = true;
+                this.gateMsg = 'Vui lòng nhập email hợp lệ.';
+                return;
+            }
+            this.gateLoading = true;
+            this.gateMsg = '';
+            this.canRequestAccess = false;
+            try {
+                const res = await this.apiPost({ action: 'getData', email: em });
+                if (res && res.ok) {
+                    this.viewerEmail = em;
+                    localStorage.setItem('viewer_email', em);
+                    this.applyData(res.data || {});
+                    this.hasViewAccess = true;
+                } else {
+                    this.gateMsgErr = true;
+                    this.gateMsg = res?.error || 'Bạn chưa được cấp quyền xem.';
+                    this.canRequestAccess = !res?.blocked && !res?.pending;
+                    if (res?.pending) this.gateMsg = 'Yêu cầu của bạn đang chờ Admin duyệt.';
+                }
+            } catch (e) {
+                this.gateMsgErr = true;
+                this.gateMsg = 'Không kết nối được Google Sheets.';
+            } finally {
+                this.gateLoading = false;
+            }
+        },
+        async requestViewAccess() {
+            const em = String(this.viewerEmail || '').trim().toLowerCase();
+            this.gateLoading = true;
+            try {
+                const res = await this.apiPost({ action: 'requestAccess', email: em });
+                if (res && res.ok) {
+                    if (res.approved) { this.enterAsViewer(); return; }
+                    this.gateMsgErr = false;
+                    this.gateMsg = 'Đã gửi yêu cầu! Vui lòng chờ Admin duyệt quyền xem.';
+                    this.canRequestAccess = false;
+                } else {
+                    this.gateMsgErr = true;
+                    this.gateMsg = res?.error || 'Không gửi được yêu cầu.';
+                }
+            } finally {
+                this.gateLoading = false;
+            }
+        },
+        async loginAdminFromGate() {
+            const pw = this.loginInput.trim();
+            if (!pw) return;
+            this.loginLoading = true;
+            this.gateMsg = '';
+            try {
+                const res = await this.apiPost({ action: 'getData', password: pw });
+                if (res && res.ok && res.isAdmin) {
+                    this.isAdmin = true;
+                    this.adminPass = pw;
+                    if (res.access) this.access = res.access;
+                    this.applyData(res.data || {});
+                    this.hasViewAccess = true;
+                    this.loginInput = '';
+                } else {
+                    this.gateMsgErr = true;
+                    this.gateMsg = 'Sai mật khẩu Admin!';
+                }
+            } finally {
+                this.loginLoading = false;
+            }
+        },
         async loginAdmin() {
             const pw = this.loginInput.trim();
             if (!pw) { this.loginErr = 'Vui lòng nhập mật khẩu.'; return; }
             this.loginLoading = true;
             this.loginErr = '';
             try {
-                const res = await fetch(API_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'login', password: pw })
-                }).then(r => r.json());
+                const res = await this.apiPost({ action: 'login', password: pw });
                 if (res && res.ok) {
                     this.isAdmin = true;
                     this.adminPass = pw;
+                    if (res.access) this.access = res.access;
                     this.modal = null;
                     this.loginInput = '';
                 } else {
                     this.loginErr = res?.error || 'Sai mật khẩu Admin!';
                 }
             } catch (e) {
-                this.loginErr = 'Không kết nối được Google Sheets để kiểm tra.';
+                this.loginErr = 'Không kết nối được Google Sheets.';
             } finally {
                 this.loginLoading = false;
             }
@@ -527,54 +674,75 @@ Vue.createApp({
         logoutAdmin() {
             this.isAdmin = false;
             this.adminPass = '';
-            if (['store', 'kpi', 'emp'].includes(this.modal)) this.modal = null;
+            if (['store', 'kpi', 'emp', 'access'].includes(this.modal)) this.modal = null;
+        },
+        logoutViewer() {
+            localStorage.removeItem('viewer_email');
+            this.hasViewAccess = false;
+            this.isAdmin = false;
+            this.adminPass = '';
+            this.gateMsg = '';
+            this.modal = null;
+        },
+        async saveAccess() {
+            const res = await this.apiPost({ action: 'updateAccess', password: this.adminPass, access: this.access });
+            if (res && res.ok) this.access = res.access;
+            else alert(res?.error || 'Không lưu được quyền xem.');
+        },
+        approveEmail(em) {
+            this.access.pending = this.access.pending.filter(x => x !== em);
+            this.access.blocked = this.access.blocked.filter(x => x !== em);
+            if (!this.access.approved.includes(em)) this.access.approved.push(em);
+            this.saveAccess();
+        },
+        addApprovedEmail() {
+            const em = this.newAccessEmail.trim().toLowerCase();
+            if (!em || !em.includes('@')) return;
+            this.newAccessEmail = '';
+            this.approveEmail(em);
+        },
+        removeApprovedEmail(em) {
+            this.access.approved = this.access.approved.filter(x => x !== em);
+            this.saveAccess();
+        },
+        blockEmail(em) {
+            this.access.pending = this.access.pending.filter(x => x !== em);
+            this.access.approved = this.access.approved.filter(x => x !== em);
+            if (!this.access.blocked.includes(em)) this.access.blocked.push(em);
+            this.saveAccess();
+        },
+        addBlockedEmail() {
+            const em = this.newBlockedEmail.trim().toLowerCase();
+            if (!em || !em.includes('@')) return;
+            this.newBlockedEmail = '';
+            this.blockEmail(em);
+        },
+        unblockEmail(em) {
+            this.access.blocked = this.access.blocked.filter(x => x !== em);
+            this.saveAccess();
         },
         saveCloud(key, value) {
-            if (this._loadingCloud || !this.isAdmin || !this.adminPass || !API_URL.startsWith('https://')) return;
+            if (this._loadingCloud || !this.isAdmin || !this.adminPass) return;
             this._saveTimers = this._saveTimers || {};
             clearTimeout(this._saveTimers[key]);
             this.syncState = 'loading';
             this.syncStatus = '⏳ Đang lưu lên Google Sheets...';
             this._saveTimers[key] = setTimeout(() => {
-                fetch(API_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ key, value, password: this.adminPass })
-                })
-                .then(r => r.json())
+                this.apiPost({ key, value, password: this.adminPass })
                 .then(res => {
-                    if (res && res.ok) {
-                        this.syncState = 'ok';
-                        this.syncStatus = '✅ Đã lưu lên Google Sheets';
-                    } else {
-                        this.syncState = 'err';
-                        this.syncStatus = '⚠️ Lưu lỗi: ' + (res.error || 'Không rõ');
-                    }
+                    if (res && res.ok) { this.syncState = 'ok'; this.syncStatus = '✅ Đã lưu lên Google Sheets'; }
+                    else { this.syncState = 'err'; this.syncStatus = '⚠️ Lưu lỗi: ' + (res.error || 'Không rõ'); }
                 })
-                .catch(err => {
-                    console.warn('Lỗi lưu Google Sheets:', err);
-                    this.syncState = 'err';
-                    this.syncStatus = '⚠️ Mất kết nối Google Sheets';
-                });
+                .catch(() => { this.syncState = 'err'; this.syncStatus = '⚠️ Mất kết nối Google Sheets'; });
             }, 400);
         },
-        switchService(key) {
-            this.activeService = key;
-            this.activeTier = 'All';
-            this.storeFilter = 'All';
-            this.phaseFilter = 'All';
-            this.onlyDue = false;
-            this.q = '';
-            this.notice = null;
-        },
+        switchService(key) { this.activeService = key; this.activeTier = 'All'; this.storeFilter = 'All'; this.phaseFilter = 'All'; this.onlyDue = false; this.q = ''; this.notice = null; },
         tierObj: t => TIERS.find(x => x.key === t) || TIERS[0],
         groupBadge: g => BADGES[g] || BADGES.E,
         getGroup(st) { return GROUPS.includes(this.storeGroups[st]) ? this.storeGroups[st] : 'C'; },
         syncGroups() {
             this.stores.forEach(s => { if (!GROUPS.includes(this.storeGroups[s])) this.storeGroups[s] = 'C'; });
-            SERVICES.forEach(sv => {
-                GROUPS.forEach(g => { this.groupKpisByService[sv.key][g] ||= { Đồng: 0, Bạc: 0, Vàng: 0 }; });
-            });
+            SERVICES.forEach(sv => { GROUPS.forEach(g => { this.groupKpisByService[sv.key][g] ||= { Đồng: 0, Bạc: 0, Vàng: 0 }; }); });
         },
         countByTier(t) { return this.list.filter(e => e.tier === t).length; },
         stat(st, t) { return this.list.filter(e => e.store === st && e.tier === t && e.isActive).length; },
@@ -644,12 +812,16 @@ Vue.createApp({
             this.staff = this.dedupe(arr);
             this.modal = null;
         },
-        delEmp(id) { if (this.isAdmin && confirm('Xóa nhân viên này?')) this.staff = this.staff.filter(e => e.id !== id); },
+        // Xóa ngay lập tức, không hiện thông báo xác nhận
+        delEmp(id) {
+            if (!this.isAdmin) return;
+            this.staff = this.staff.filter(e => e.id !== id);
+        },
         toggleStatus(e) { if (!this.isAdmin) return; const x = this.staff.find(i => i.id === e.id); if (x) x.isActive = !x.isActive; },
         renew(e) {
             if (!this.isAdmin) return;
             const x = this.staff.find(i => i.id === e.id);
-            if (x && x.phase < 3) { x.phase++; x.startDate = today(); alert(`Đã duyệt ${x.name} sang Đợt ${x.phase}/3 (${this.formatPeriod(x.startDate, x.months || 3)}).`); }
+            if (x && x.phase < 3) { x.phase++; x.startDate = today(); }
         },
         addStore() {
             if (!this.isAdmin) return;
@@ -708,7 +880,7 @@ Vue.createApp({
                         isRen ? rn++ : n++;
                     }
                     this.staff = this.dedupe(arr);
-                    this.notice = { err: false, title: `Nhập thành công vào ${this.currentService.short} (sheet "${found.name}")!`, detail: `Thi mới: ${n} | Gia hạn: ${rn} | Cửa hàng mới: ${sc} (mặc định Nhóm C) | Mốc: ${this.formatPeriod(startDate, 3)}` };
+                    this.notice = { err: false, title: `Nhập thành công vào ${this.currentService.short} (sheet "${found.name}")!`, detail: `Thi mới: ${n} | Gia hạn: ${rn} | Cửa hàng mới: ${sc} (mặc định Nhóm C)` };
                 } catch (err) { this.notice = { err: true, title: 'Lỗi đọc file Excel.', detail: err.message }; }
                 finally { ev.target.value = ''; }
             };
