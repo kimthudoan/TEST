@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quản lý Dịch vụ Event & DVGC</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-gray-100 p-4 md:p-6">
+<div id="app" class="max-w-7xl mx-auto bg-white rounded-lg shadow-md p-6">
+    <!-- Chuyển đổi Dịch vụ chính (Event / DVGC) -->
+    <div class="flex flex-wrap gap-2 mb-5 pb-4 border-b">
+        <button v-for="sv in services" :key="sv.key" @click="switchService(sv.key)"
+                class="px-5 py-2.5 rounded-lg text-sm font-bold transition flex items-center gap-2 border"
+                :class="activeService === sv.key ? sv.activeCls : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
+            <span>{{ sv.icon }}</span>
+            <span>{{ sv.label }}</span>
+            <span class="px-2 py-0.5 rounded-full text-xs"
+                  :class="activeService === sv.key ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'">
+                {{ staffByService[sv.key].length }}
+            </span>
+        </button>
+    </div>
+
+    <!-- Header -->
+    <div class="flex flex-wrap justify-between items-center mb-5 gap-3">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-800">Quản lý Đạt {{ currentService.label }}</h1>
+            <p class="text-xs text-gray-500 mt-0.5">KPI theo nhóm cửa hàng (S–E), tách riêng từng hạng & đợt trợ cấp</p>
+        </div>
+        <div class="flex flex-wrap gap-2 text-sm font-medium">
+            <input ref="excelInput" type="file" accept=".xlsx,.xls,.csv" @change="handleExcel" class="hidden">
+            <button @click="$refs.excelInput.click()" class="bg-blue-600 text-white px-3.5 py-2 rounded-md hover:bg-blue-700">📥 Nhập Excel</button>
+            <button @click="exportExcel" class="bg-green-700 text-white px-3.5 py-2 rounded-md hover:bg-green-800">📤 Xuất Excel</button>
+            <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3.5 py-2 rounded-md hover:bg-purple-700">
+                📅 DS Gia hạn <span v-if="isFirstDay && dueList.length" class="ml-1 inline-block w-2 h-2 bg-yellow-300 rounded-full animate-pulse"></span>
+            </button>
+            <button @click="modal = 'kpi'" class="bg-amber-600 text-white px-3.5 py-2 rounded-md hover:bg-amber-700">⚙️ KPI Nhóm</button>
+            <button @click="modal = 'store'" class="bg-emerald-600 text-white px-3.5 py-2 rounded-md hover:bg-emerald-700">+ Cửa Hàng</button>
+        </div>
+    </div>
+
+    <!-- Nhắc lịch ngày 1 -->
+    <div v-if="isFirstDay" class="mb-4 p-3 rounded border border-purple-200 bg-purple-50 text-purple-900 text-sm flex flex-wrap justify-between items-center gap-2">
+        <span><b>Ngày 1/{{ selectedMonth }}!</b> Đã có danh sách đến hạn gia hạn {{ currentService.short }} tháng {{ selectedMonth }} — vui lòng làm form trước ngày <b>20/{{ selectedMonth }}</b>.</span>
+        <button @click="copied = false; modal = 'renewal'" class="bg-purple-600 text-white px-3 py-1 rounded text-xs">Xem & sao chép</button>
+    </div>
+
+    <!-- Thông báo import -->
+    <div v-if="notice" class="mb-4 p-3 rounded border text-sm flex justify-between gap-2"
+         :class="notice.err ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-800'">
+        <div><b>{{ notice.title }}</b><div class="text-xs mt-0.5">{{ notice.detail }}</div></div>
+        <button @click="notice = null" class="text-xs font-bold opacity-70 hover:opacity-100">✕</button>
+    </div>
+
+    <!-- Tab theo hạng -->
+    <div class="flex flex-wrap border-b border-gray-200 mb-5 text-sm font-semibold">
+        <button @click="activeTier = 'All'" class="py-2.5 px-5 border-b-2 -mb-px"
+                :class="activeTier === 'All' ? 'border-gray-800 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700'">
+            Tất cả ({{ list.length }})
+        </button>
+        <button v-for="t in tiers" :key="t.key" @click="activeTier = t.key" class="py-2.5 px-5 border-b-2 -mb-px"
+                :class="activeTier === t.key ? t.tabActive : 'border-transparent text-gray-500 hover:text-gray-700'">
+            Hạng {{ t.key }} ({{ countByTier(t.key) }})
+        </button>
+    </div>
+
+    <!-- Bảng thống kê KPI -->
+    <div class="mb-6 bg-gray-50 p-4 rounded-lg border">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+            <h2 class="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                Thống Kê KPI {{ currentService.short }} — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}
+            </h2>
+            <div class="flex items-center gap-2 text-xs">
+                <span class="text-gray-600 font-medium">Lọc nhóm:</span>
+                <select v-model="groupFilter" class="border rounded px-2 py-1 bg-white">
+                    <option value="All">Tất cả nhóm (S–E)</option>
+                    <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
+                </select>
+            </div>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm bg-white">
+                <thead>
+                    <tr class="bg-gray-100 border-b">
+                        <th class="p-3 font-semibold text-gray-700">Cửa Hàng</th>
+                        <th class="p-3 font-semibold text-gray-700 w-24 text-center">Nhóm</th>
+                        <th v-for="t in visibleTiers" :key="t.key" class="p-3 font-semibold" :class="t.head">Hạng {{ t.key }} (Thực / KPI)</th>
+                        <th v-if="activeTier === 'All'" class="p-3 font-semibold text-gray-900 bg-gray-100">Tổng (Thực / KPI)</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y">
+                    <tr v-for="st in filteredStores" :key="st" class="hover:bg-gray-50">
+                        <td class="p-3 font-medium text-gray-800">{{ st }}</td>
+                        <td class="p-3 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold" :class="groupBadge(getGroup(st))">{{ getGroup(st) }}</span></td>
+                        <td v-for="t in visibleTiers" :key="t.key" class="p-3 font-bold" :class="t.cell">
+                            <span :class="stat(st, t.key) >= kpi(st, t.key) ? 'text-green-600' : 'text-red-600'">{{ stat(st, t.key) }}</span>
+                            / <span class="text-gray-500 font-normal">{{ kpi(st, t.key) }}</span>
+                        </td>
+                        <td v-if="activeTier === 'All'" class="p-3 font-bold bg-gray-50">
+                            <span :class="total(st, 'stat') >= total(st, 'kpi') ? 'text-green-600' : 'text-red-600'">{{ total(st, 'stat') }}</span>
+                            / <span class="text-gray-600">{{ total(st, 'kpi') }}</span>
+                        </td>
+                    </tr>
+                    <tr v-if="!filteredStores.length">
+                        <td :colspan="visibleTiers.length + (activeTier === 'All' ? 3 : 2)" class="p-4 text-center text-gray-400">Không có cửa hàng thuộc nhóm {{ groupFilter }}.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="text-xs text-gray-500 mt-2">* KPI lấy theo <b>Nhóm (S–E)</b> riêng của từng dịch vụ. Tự lọc trùng <b>Số form</b> & <b>ảnh</b>, tự trừ cột <b>Thực</b> khi ngưng trợ cấp.</p>
+    </div>
+
+    <!-- Thanh tiêu đề & bộ lọc -->
+    <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+        <h2 class="text-lg font-semibold text-gray-800">Danh sách nhân viên ({{ currentService.short }}) — {{ activeTier === 'All' ? 'Tất cả hạng' : 'Hạng ' + activeTier }}</h2>
+        <button @click="openEmp()" class="bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 text-sm">+ Thêm nhân viên</button>
+    </div>
+    <div class="flex flex-wrap gap-3 mb-4 bg-gray-50 p-3 rounded-lg border text-sm">
+        <select v-model="storeFilter" class="rounded border p-2 min-w-[200px] bg-white">
+            <option value="All">Tất cả cửa hàng</option>
+            <option v-for="st in stores" :key="st" :value="st">{{ st }} (Nhóm {{ getGroup(st) }})</option>
+        </select>
+        <select v-model="phaseFilter" class="rounded border p-2 min-w-[220px] bg-white">
+            <option value="All">Tất cả đợt trợ cấp</option>
+            <option value="1">Đang nhận trợ cấp thi (Đợt 1)</option>
+            <option value="2">Đang nhận trợ cấp 1 (Đợt 2)</option>
+            <option value="3">Đang nhận trợ cấp 2 (Đợt 3)</option>
+        </select>
+        <div class="flex items-center gap-1.5 bg-white border rounded px-2 py-1">
+            <label class="flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap text-purple-700 font-medium">
+                <input type="checkbox" v-model="onlyDue" class="accent-purple-600">
+                Đến hạn gia hạn tháng:
+            </label>
+            <input v-model="renewalMonth" type="month" class="border rounded px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-purple-400">
+        </div>
+        <input v-model="q" placeholder="Tìm tên, số form hoặc ghi chú..." class="flex-1 min-w-[220px] rounded border p-2">
+    </div>
+
+    <!-- Bảng nhân viên -->
+    <div class="overflow-x-auto border rounded-lg">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <thead class="bg-gray-50 text-xs font-medium text-gray-500 uppercase">
+                <tr>
+                    <th class="px-4 py-3 text-left">Nhân viên</th>
+                    <th class="px-4 py-3 text-left">Cửa hàng / Nhóm</th>
+                    <th class="px-4 py-3 text-left">Hạng</th>
+                    <th class="px-4 py-3 text-left">Ảnh (3×4)</th>
+                    <th class="px-4 py-3 text-left">Trạng thái</th>
+                    <th class="px-4 py-3 text-left">Giai đoạn gia hạn</th>
+                    <th class="px-4 py-3 text-left min-w-[180px]">Ghi chú</th>
+                    <th class="px-4 py-3 text-left">Thao tác</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y bg-white">
+                <tr v-if="!filtered.length"><td colspan="8" class="px-6 py-8 text-center text-gray-500">Chưa có nhân viên nào phù hợp bộ lọc.</td></tr>
+                <tr v-for="e in filtered" :key="e.id" :class="{'bg-red-50': !e.isActive}">
+                    <td class="px-4 py-3">
+                        <div class="font-medium text-gray-900">{{ e.name }}</div>
+                        <div class="text-xs text-gray-500">Số form: <b>{{ e.code }}</b></div>
+                        <a v-if="e.kintoneLink" :href="e.kintoneLink" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-600 hover:underline">Xem bài Kintone ↗</a>
+                    </td>
+                    <td class="px-4 py-3 text-gray-700">
+                        <div>{{ e.store }}</div>
+                        <span class="px-1.5 py-0.5 rounded text-[11px] font-bold" :class="groupBadge(getGroup(e.store))">Nhóm {{ getGroup(e.store) }}</span>
+                    </td>
+                    <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs font-semibold" :class="tierObj(e.tier).badge">{{ e.tier }}</span></td>
+                    <td class="px-4 py-3">
+                        <img v-if="e.imageSrc" :src="e.imageSrc" @click="zoomImg = e.imageSrc; modal = 'zoom'"
+                             title="Bấm để xem ảnh 3×4" class="w-12 h-16 rounded-md object-cover object-top border cursor-zoom-in hover:scale-105 transition">
+                        <div v-else class="w-12 h-16 rounded-md bg-gray-200 flex items-center justify-center text-[10px] text-gray-500 font-bold">3×4</div>
+                    </td>
+                    <td class="px-4 py-3 font-semibold" :class="e.isActive ? 'text-green-600' : 'text-red-600'">
+                        {{ e.isActive ? 'Đang hưởng' : 'Ngưng trợ cấp' }}
+                    </td>
+                    <td class="px-4 py-3">
+                        <div class="font-semibold text-gray-800">Đợt {{ e.phase }}/3: <span class="font-normal text-gray-600">{{ phases[e.phase] }}</span></div>
+                        <div class="text-xs text-blue-700 bg-blue-50 inline-block px-2 py-0.5 rounded mt-1 border border-blue-100">
+                            🗓 {{ formatPeriod(e.startDate, e.months || 3) }} ({{ e.months || 3 }}T)
+                        </div>
+                    </td>
+                    <td class="px-4 py-3">
+                        <textarea v-model="e.note" rows="2" placeholder="Nhập ghi chú..."
+                                  class="w-full min-w-[160px] text-xs border rounded p-1.5 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 resize-y"></textarea>
+                    </td>
+                    <td class="px-4 py-3">
+                        <div class="flex flex-wrap gap-1 text-xs">
+                            <button @click="toggleStatus(e)" class="px-2 py-1 rounded border font-medium"
+                                    :class="e.isActive ? 'bg-red-100 text-red-700 border-red-200' : 'bg-green-100 text-green-700 border-green-200'">
+                                {{ e.isActive ? 'Ngưng trợ cấp' : 'Kích hoạt lại' }}
+                            </button>
+                            <button v-if="e.isActive && e.phase < 3" @click="renew(e)" class="px-2 py-1 rounded bg-blue-100 text-blue-700 border border-blue-200 font-medium">
+                                Sang Đợt {{ e.phase + 1 }}
+                            </button>
+                            <button @click="openEmp(e)" class="px-2 py-1 rounded bg-gray-100 text-gray-700 font-medium">Sửa</button>
+                            <button @click="delEmp(e.id)" class="px-2 py-1 rounded text-gray-400 hover:text-red-700">✕</button>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- MODAL: Cửa hàng & nhóm (dùng chung) -->
+    <div v-if="modal === 'store'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg max-w-lg w-full p-6 shadow-xl text-sm">
+            <h2 class="text-lg font-bold mb-1">Quản lý Cửa Hàng & Nhóm KPI ({{ stores.length }})</h2>
+            <p class="text-xs text-gray-500 mb-3">Dùng chung cho cả Event & DVGC. Gán mỗi cửa hàng vào nhóm S, A, B, C, D hoặc E.</p>
+            <div class="flex gap-2 mb-3">
+                <input v-model="newStore" @keyup.enter="addStore" placeholder="Tên cửa hàng mới..." class="flex-1 border rounded p-2">
+                <select v-model="newStoreGroup" class="border rounded p-2 bg-white font-semibold">
+                    <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
+                </select>
+                <button @click="addStore" class="bg-emerald-600 text-white px-4 py-2 rounded">Thêm</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border rounded divide-y mb-4">
+                <div v-for="(st, i) in stores" :key="st" class="flex justify-between items-center p-2.5 gap-2">
+                    <span class="flex-1 truncate">{{ i + 1 }}. {{ st }}</span>
+                    <select v-model="storeGroups[st]" class="border rounded px-2 py-1 text-xs font-bold bg-white">
+                        <option v-for="g in groups" :key="g" :value="g">Nhóm {{ g }}</option>
+                    </select>
+                    <button @click="delStore(i)" class="text-red-500 text-xs px-1">Xóa</button>
+                </div>
+            </div>
+            <div class="text-right"><button @click="modal = null" class="bg-gray-200 px-4 py-2 rounded">Đóng</button></div>
+        </div>
+    </div>
+
+    <!-- MODAL: Thêm / Sửa NV -->
+    <div v-if="modal === 'emp'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg max-w-md w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto text-sm space-y-3">
+            <h2 class="text-lg font-bold">{{ isEdit ? 'Cập nhật Thông tin' : 'Thêm Nhân Viên' }} — {{ currentService.short }}</h2>
+            <div><label class="block font-medium mb-1">Tên nhân viên *</label><input v-model="form.name" class="w-full border rounded p-2"></div>
+            <div><label class="block font-medium mb-1">Số form bài thi *</label><input v-model="form.code" placeholder="VD: 159" class="w-full border rounded p-2"></div>
+            <div><label class="block font-medium mb-1">Cửa hàng *</label>
+                <select v-model="form.store" class="w-full border rounded p-2 bg-white">
+                    <option v-for="st in stores" :key="st" :value="st">{{ st }} (Nhóm {{ getGroup(st) }})</option>
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block font-medium mb-1">Hạng</label>
+                    <select v-model="form.tier" class="w-full border rounded p-2 bg-white"><option v-for="t in tiers" :key="t.key" :value="t.key">{{ t.key }}</option></select>
+                </div>
+                <div><label class="block font-medium mb-1">Số tháng nhận</label><input v-model.number="form.months" type="number" min="1" class="w-full border rounded p-2"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block font-medium mb-1">Đợt hiện tại</label>
+                    <select v-model.number="form.phase" class="w-full border rounded p-2 bg-white">
+                        <option v-for="(lbl, k) in phases" :key="k" :value="+k">Đợt {{ k }} ({{ lbl }})</option>
+                    </select>
+                </div>
+                <div><label class="block font-medium mb-1">Ngày bắt đầu</label><input v-model="form.startDate" type="date" class="w-full border rounded p-2"></div>
+            </div>
+            <div class="text-xs text-blue-700 bg-blue-50 p-2 rounded border border-blue-100">Mốc nhận: <b>{{ formatPeriod(form.startDate, form.months || 3) }}</b></div>
+            <div><label class="block font-medium mb-1">Link Kintone</label><input v-model="form.kintoneLink" type="url" placeholder="https://..." class="w-full border rounded p-2"></div>
+            <div><label class="block font-medium mb-1">Ghi chú</label><textarea v-model="form.note" rows="2" placeholder="Nhập ghi chú..." class="w-full border rounded p-2"></textarea></div>
+            <div>
+                <label class="block font-medium mb-1">Ảnh đại diện</label>
+                <input type="file" @change="pickAvatar" accept="image/*" class="w-full text-xs">
+                <img v-if="form.imageSrc" :src="form.imageSrc" class="mt-2 w-12 h-16 rounded-md object-cover object-top border">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button @click="modal = null" class="bg-gray-200 px-4 py-2 rounded">Hủy</button>
+                <button @click="saveEmp" class="bg-blue-600 text-white px-4 py-2 rounded">Lưu</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: KPI theo nhóm (riêng cho từng dịch vụ) -->
+    <div v-if="modal === 'kpi'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg max-w-2xl w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto">
+            <h2 class="text-lg font-bold mb-1">Thiết Lập KPI {{ currentService.short }} Theo Nhóm Cửa Hàng</h2>
+            <p class="text-xs text-gray-500 mb-4">Chỉ tiêu riêng cho <b>{{ currentService.label }}</b> — mỗi nhóm S–E có KPI cho Đồng, Bạc, Vàng</p>
+            <div class="space-y-3">
+                <div v-for="g in groups" :key="g" class="border rounded p-3 bg-gray-50">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="px-2 py-0.5 rounded text-xs font-bold" :class="groupBadge(g)">Nhóm {{ g }}</span>
+                        <span class="text-xs text-gray-500">{{ stores.filter(s => getGroup(s) === g).length }} cửa hàng</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-3">
+                        <div v-for="t in tiers" :key="t.key">
+                            <label class="block text-xs font-medium mb-1" :class="t.lbl">KPI {{ t.key }}</label>
+                            <input v-model.number="currentGroupKpis[g][t.key]" type="number" min="0" class="w-full border rounded p-1.5 bg-white text-sm">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="text-right mt-4"><button @click="modal = null" class="bg-gray-200 px-4 py-2 rounded text-sm">Đóng</button></div>
+        </div>
+    </div>
+
+    <!-- MODAL: DS gia hạn -->
+    <div v-if="modal === 'renewal'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg max-w-2xl w-full p-6 shadow-xl max-h-[90vh] flex flex-col">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800">DS Đến Hạn Gia Hạn {{ currentService.short }}</h2>
+                    <p class="text-xs text-gray-500">Vui lòng làm form gia hạn trước ngày 20/{{ selectedMonth }}</p>
+                </div>
+                <input v-model="renewalMonth" type="month" class="border rounded p-1.5 text-sm">
+            </div>
+            <textarea readonly :value="renewalText" class="w-full flex-1 min-h-[260px] border rounded p-3 text-sm font-mono bg-gray-50"></textarea>
+            <div class="flex justify-end gap-2 mt-4 text-sm">
+                <button @click="copyRenewal" class="bg-purple-600 text-white px-4 py-2 rounded">{{ copied ? '✅ Đã sao chép!' : '📋 Sao chép' }}</button>
+                <button @click="modal = null" class="bg-gray-200 px-4 py-2 rounded">Đóng</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Phóng to ảnh 3x4 -->
+    <div v-if="modal === 'zoom'" @click="modal = null" class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50 cursor-zoom-out">
+        <div @click.stop class="relative bg-white p-2 rounded-lg shadow-2xl">
+            <img :src="zoomImg" class="w-60 sm:w-72 aspect-[3/4] object-cover object-top rounded border">
+            <button @click="modal = null" class="absolute -top-3 -right-3 bg-white text-gray-800 w-8 h-8 rounded-full shadow font-bold hover:bg-gray-100">✕</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const SERVICES = [
+    { key: 'event', label: 'Dịch vụ Event', short: 'EVENT', icon: '🎉', activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm' },
+    { key: 'dvgc',  label: 'Dịch vụ DVGC',  short: 'DVGC',  icon: '🎮', activeCls: 'bg-teal-600 text-white border-teal-600 shadow-sm' }
+];
+const GROUPS = ['S', 'A', 'B', 'C', 'D', 'E'];
+const BADGES = { S: 'bg-rose-100 text-rose-800', A: 'bg-orange-100 text-orange-800', B: 'bg-blue-100 text-blue-800', C: 'bg-emerald-100 text-emerald-800', D: 'bg-indigo-100 text-indigo-800', E: 'bg-gray-200 text-gray-800' };
+const TIERS = [
+    { key: 'Đồng', en: 'Bronze', sheet: 'Hang_Dong', head: 'text-amber-800 bg-amber-50/50', cell: 'bg-amber-50/30', lbl: 'text-amber-700', badge: 'bg-amber-100 text-amber-800', tabActive: 'border-amber-600 text-amber-700' },
+    { key: 'Bạc',  en: 'Silver', sheet: 'Hang_Bac',  head: 'text-slate-800 bg-slate-50/50', cell: 'bg-slate-50/30', lbl: 'text-slate-700', badge: 'bg-slate-200 text-slate-800', tabActive: 'border-slate-600 text-slate-700' },
+    { key: 'Vàng', en: 'Gold',   sheet: 'Hang_Vang', head: 'text-yellow-800 bg-yellow-50/50', cell: 'bg-yellow-50/30', lbl: 'text-yellow-700', badge: 'bg-yellow-100 text-yellow-800', tabActive: 'border-yellow-600 text-yellow-700' }
+];
+const PHASES = { 1: 'Gia hạn thi', 2: 'Gia hạn form 1', 3: 'Gia hạn form 2' };
+const LS = {
+    stores: 'app_final_stores_v2',
+    storeGroups: 'app_final_store_groups_v1',
+    event: 'app_final_event_v2',
+    dvgc: 'app_final_dvgc_v1',
+    eventKpis: 'app_final_group_kpis_v1',
+    dvgcKpis: 'app_final_dvgc_group_kpis_v1'
+};
+const defKpis = () => ({ S: { Đồng: 3, Bạc: 2, Vàng: 1 }, A: { Đồng: 2, Bạc: 2, Vàng: 1 }, B: { Đồng: 2, Bạc: 1, Vàng: 1 }, C: { Đồng: 1, Bạc: 1, Vàng: 0 }, D: { Đồng: 1, Bạc: 0, Vàng: 0 }, E: { Đồng: 0, Bạc: 0, Vàng: 0 } });
+const today = () => new Date().toISOString().split('T')[0];
+const fmt = (y, m, d) => `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+const addM = (s, n) => {
+    const [y, m, d] = String(s).split('-').map(Number);
+    const dt = new Date(y, m - 1 + n, Math.min(d || 1, new Date(y, m - 1 + n + 1, 0).getDate()));
+    return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate() };
+};
+
+Vue.createApp({
+    data() {
+        const now = new Date();
+        return {
+            services: SERVICES, activeService: 'event',
+            groups: GROUPS, tiers: TIERS, phases: PHASES, activeTier: 'All', modal: null, isEdit: false, notice: null, copied: false, zoomImg: '',
+            stores: ['Cửa hàng Hà Đông', 'Cửa hàng Cầu Giấy', 'Cửa hàng Quận 1'],
+            storeGroups: { 'Cửa hàng Hà Đông': 'A', 'Cửa hàng Cầu Giấy': 'B', 'Cửa hàng Quận 1': 'S' },
+            groupKpisByService: { event: defKpis(), dvgc: defKpis() },
+            staffByService: {
+                event: [{ id: 2, name: 'Trần Thị B', code: '102', store: 'Cửa hàng Cầu Giấy', tier: 'Bạc', phase: 2, months: 3, startDate: '2026-10-01', isActive: true, kintoneLink: '', note: '', imageSrc: '' }],
+                dvgc: []
+            },
+            groupFilter: 'All', storeFilter: 'All', phaseFilter: 'All', onlyDue: false, q: '', newStore: '', newStoreGroup: 'C', form: {},
+            renewalMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+        };
+    },
+    computed: {
+        currentService() { return SERVICES.find(s => s.key === this.activeService) || SERVICES[0]; },
+        staff: {
+            get() { return this.staffByService[this.activeService]; },
+            set(v) { this.staffByService[this.activeService] = v; }
+        },
+        currentGroupKpis() { return this.groupKpisByService[this.activeService]; },
+        list() { return this.dedupe(this.staff); },
+        visibleTiers() { return this.activeTier === 'All' ? TIERS : TIERS.filter(t => t.key === this.activeTier); },
+        filteredStores() { return this.groupFilter === 'All' ? this.stores : this.stores.filter(s => this.getGroup(s) === this.groupFilter); },
+        filtered() {
+            const k = this.q.toLowerCase();
+            const dueIds = this.onlyDue ? new Set(this.dueList.map(x => x.id)) : null;
+            return this.list.filter(e =>
+                (this.activeTier === 'All' || e.tier === this.activeTier) &&
+                (this.storeFilter === 'All' || e.store === this.storeFilter) &&
+                (this.phaseFilter === 'All' || (e.isActive && e.phase === +this.phaseFilter)) &&
+                (!dueIds || dueIds.has(e.id)) &&
+                (e.name.toLowerCase().includes(k) || String(e.code || '').toLowerCase().includes(k) || String(e.note || '').toLowerCase().includes(k))
+            );
+        },
+        isFirstDay() { return new Date().getDate() === 1; },
+        selectedMonth() { return +((this.renewalMonth || '').split('-')[1] || (new Date().getMonth() + 1)); },
+        dueList() {
+            if (!this.renewalMonth) return [];
+            const [ty, tm] = this.renewalMonth.split('-').map(Number);
+            return this.list.filter(e => {
+                if (!e.isActive || !e.startDate) return false;
+                const end = addM(e.startDate, Math.max(1, e.months || 3) - 1);
+                return end.y === ty && end.m === tm;
+            });
+        },
+        renewalText() {
+            const head = `DANH SÁCH NHÂN VIÊN ĐẾN HẠN GIA HẠN ${this.currentService.short} THÁNG ${this.selectedMonth}\n(Vui lòng hoàn thành form gia hạn trước ngày 20/${this.selectedMonth})`;
+            if (!this.dueList.length) return `${head}\n\n(Không có nhân viên đến hạn)`;
+            const g = this.dueList.reduce((a, e) => ((a[e.store || 'Khác'] ||= []).push(e), a), {});
+            return [head, ...Object.entries(g).map(([st, arr]) =>
+                `${(/^cửa hàng/i.test(st) ? st : `Cửa hàng ${st}`).toUpperCase()}:\n${arr.map(e => `- ${e.name} (Hạng ${e.tier}/${this.tierObj(e.tier).en})`).join('\n')}`
+            )].join('\n\n');
+        }
+    },
+    mounted() {
+        const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+        if (read(LS.stores)) this.stores = read(LS.stores);
+        if (read(LS.storeGroups)) this.storeGroups = read(LS.storeGroups);
+        if (read(LS.event)) this.staffByService.event = this.dedupe(read(LS.event)).map(e => ({ note: '', ...e }));
+        if (read(LS.dvgc)) this.staffByService.dvgc = this.dedupe(read(LS.dvgc)).map(e => ({ note: '', ...e }));
+        if (read(LS.eventKpis)) this.groupKpisByService.event = { ...defKpis(), ...read(LS.eventKpis) };
+        if (read(LS.dvgcKpis)) this.groupKpisByService.dvgc = { ...defKpis(), ...read(LS.dvgcKpis) };
+        this.syncGroups();
+        if (this.isFirstDay) { this.copied = false; this.modal = 'renewal'; }
+    },
+    watch: {
+        stores: { deep: true, handler(v) { localStorage.setItem(LS.stores, JSON.stringify(v)); this.syncGroups(); } },
+        storeGroups: { deep: true, handler(v) { localStorage.setItem(LS.storeGroups, JSON.stringify(v)); } },
+        'groupKpisByService.event': { deep: true, handler(v) { localStorage.setItem(LS.eventKpis, JSON.stringify(v)); } },
+        'groupKpisByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgcKpis, JSON.stringify(v)); } },
+        'staffByService.event': { deep: true, handler(v) { localStorage.setItem(LS.event, JSON.stringify(v)); } },
+        'staffByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgc, JSON.stringify(v)); } }
+    },
+    methods: {
+        switchService(key) {
+            this.activeService = key;
+            this.activeTier = 'All';
+            this.storeFilter = 'All';
+            this.phaseFilter = 'All';
+            this.onlyDue = false;
+            this.q = '';
+            this.notice = null;
+        },
+        tierObj: t => TIERS.find(x => x.key === t) || TIERS[0],
+        groupBadge: g => BADGES[g] || BADGES.E,
+        getGroup(st) { return GROUPS.includes(this.storeGroups[st]) ? this.storeGroups[st] : 'C'; },
+        syncGroups() {
+            this.stores.forEach(s => { if (!GROUPS.includes(this.storeGroups[s])) this.storeGroups[s] = 'C'; });
+            SERVICES.forEach(sv => {
+                GROUPS.forEach(g => { this.groupKpisByService[sv.key][g] ||= { Đồng: 0, Bạc: 0, Vàng: 0 }; });
+            });
+        },
+        countByTier(t) { return this.list.filter(e => e.tier === t).length; },
+        stat(st, t) { return this.list.filter(e => e.store === st && e.tier === t && e.isActive).length; },
+        kpi(st, t) { return this.currentGroupKpis[this.getGroup(st)]?.[t] || 0; },
+        total(st, type) { return TIERS.reduce((s, t) => s + (type === 'stat' ? this.stat(st, t.key) : this.kpi(st, t.key)), 0); },
+        formatPeriod(s, m = 3) {
+            if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'Chưa có ngày';
+            const [y, mo, d] = s.split('-').map(Number), end = addM(s, Math.max(1, +m || 3) - 1);
+            return `${fmt(y, mo, d)} - ${fmt(end.y, end.m, end.d)}`;
+        },
+        dedupe(arr) {
+            const map = new Map();
+            arr.forEach(e => {
+                const k = String(e.code || '').trim().toUpperCase();
+                if (!k) return;
+                const p = map.get(k), d1 = Date.parse(e.startDate || 0), d2 = Date.parse(p?.startDate || 0);
+                if (!p || d1 > d2 || (d1 === d2 && (e.id || 0) >= (p.id || 0))) {
+                    map.set(k, p && !e.imageSrc && p.imageSrc ? { ...e, imageSrc: p.imageSrc } : e);
+                }
+            });
+            const usedImgs = new Set();
+            return [...map.values()]
+                .sort((a, b) => (Date.parse(b.startDate || 0) - Date.parse(a.startDate || 0)) || ((b.id || 0) - (a.id || 0)))
+                .map(e => {
+                    if (!e.imageSrc) return e;
+                    if (usedImgs.has(e.imageSrc)) return { ...e, imageSrc: '' };
+                    usedImgs.add(e.imageSrc);
+                    return e;
+                });
+        },
+        copyRenewal() {
+            navigator.clipboard.writeText(this.renewalText)
+                .then(() => { this.copied = true; setTimeout(() => this.copied = false, 2000); })
+                .catch(() => alert('Vui lòng bôi đen và nhấn Ctrl+C để sao chép.'));
+        },
+        openEmp(e = null) {
+            this.isEdit = !!e;
+            const defaultTier = this.activeTier === 'All' ? 'Đồng' : this.activeTier;
+            this.form = e ? { months: 3, kintoneLink: '', note: '', ...e } : { id: null, name: '', code: '', store: this.stores[0] || '', tier: defaultTier, phase: 1, months: 3, startDate: today(), kintoneLink: '', note: '', imageSrc: '' };
+            this.modal = 'emp';
+        },
+        pickAvatar(ev) {
+            const f = ev.target.files[0]; if (!f) return;
+            const r = new FileReader();
+            r.onload = x => {
+                const src = x.target.result;
+                const dup = this.staff.find(e => e.imageSrc === src && e.id !== this.form.id);
+                if (dup) { alert(`Ảnh này đã dùng cho "${dup.name}" (Số form: ${dup.code}). Vui lòng chọn ảnh khác!`); ev.target.value = ''; return; }
+                this.form.imageSrc = src;
+            };
+            r.readAsDataURL(f);
+        },
+        saveEmp() {
+            const name = (this.form.name || '').trim(), code = String(this.form.code || '').trim();
+            if (!name || !code) return alert('Nhập đầy đủ Tên nhân viên và Số form bài thi!');
+            const arr = [...this.staff], months = Math.max(1, +this.form.months || 3);
+            if (this.isEdit) {
+                const i = arr.findIndex(e => e.id === this.form.id);
+                if (i !== -1) arr[i] = { ...this.form, name, code, months, note: this.form.note || '' };
+            } else {
+                const dup = arr.some(e => String(e.code || '').trim().toUpperCase() === code.toUpperCase());
+                if (dup && !confirm(`Số form "${code}" đã tồn tại. Cập nhật bằng thông tin mới nhất?`)) return;
+                arr.unshift({ ...this.form, name, code, months, note: this.form.note || '', id: Date.now(), isActive: true });
+            }
+            this.staff = this.dedupe(arr);
+            this.modal = null;
+        },
+        delEmp(id) { if (confirm('Xóa nhân viên này?')) this.staff = this.staff.filter(e => e.id !== id); },
+        toggleStatus(e) { const x = this.staff.find(i => i.id === e.id); if (x) x.isActive = !x.isActive; },
+        renew(e) {
+            const x = this.staff.find(i => i.id === e.id);
+            if (x && x.phase < 3) { x.phase++; x.startDate = today(); alert(`Đã duyệt ${x.name} sang Đợt ${x.phase}/3 (${this.formatPeriod(x.startDate, x.months || 3)}).`); }
+        },
+        addStore() {
+            const s = this.newStore.trim();
+            if (!s) return;
+            if (!this.stores.includes(s)) { this.stores.push(s); this.storeGroups[s] = this.newStoreGroup; }
+            this.newStore = '';
+        },
+        delStore(i) { const s = this.stores[i]; if (confirm(`Xóa "${s}"?`)) { this.stores.splice(i, 1); delete this.storeGroups[s]; } },
+        normTier(v) { v = String(v || '').toLowerCase(); return /vàng|vang|gold/.test(v) ? 'Vàng' : (/bạc|bac|silver|sliver/.test(v) ? 'Bạc' : 'Đồng'); },
+        handleExcel(ev) {
+            const file = ev.target.files[0]; if (!file) return;
+            const r = new FileReader();
+            r.onload = x => {
+                try {
+                    const wb = XLSX.read(new Uint8Array(x.target.result), { type: 'array' });
+                    let found = null;
+                    for (const name of wb.SheetNames) {
+                        const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+                        for (let i = 0; i < Math.min(rows.length, 15); i++) {
+                            const h = rows[i].map(c => String(c || '').trim().toLowerCase());
+                            const form = h.findIndex(c => /số form|so form|form bài/.test(c));
+                            const emp = h.findIndex(c => /họ tên|full name|tên nhân viên/.test(c));
+                            const st = h.findIndex(c => /cửa hàng|store/.test(c));
+                            if (form !== -1 && emp !== -1 && st !== -1) {
+                                found = { name, rows, hr: i, c: { form, emp, st, type: h.findIndex(c => /hình thức|type/.test(c)), tier: h.findIndex(c => /hạng|rank/.test(c)), months: h.findIndex(c => /số tháng|qty of months/.test(c)), link: h.findIndex(c => /link|kintone/.test(c)), note: h.findIndex(c => /ghi chú|note/.test(c)) } };
+                                break;
+                            }
+                        }
+                        if (found) break;
+                    }
+                    if (!found) return this.notice = { err: true, title: 'Không tìm thấy bảng hợp lệ.', detail: `Cần cột: Số Form bài ${this.currentService.short}, Cửa hàng/Store, Họ tên/Full name.` };
+                    const dm = found.rows.slice(0, 6).flat().join(' ').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                    const startDate = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : today();
+                    const arr = [...this.staff];
+                    let n = 0, rn = 0, sc = 0, id = Date.now();
+                    for (let i = found.hr + 1; i < found.rows.length; i++) {
+                        const row = found.rows[i] || [];
+                        if (/tổng cộng|total/i.test(String(row[0] || ''))) break;
+                        const code = String(row[found.c.form] || '').trim(), name = String(row[found.c.emp] || '').trim(), store = String(row[found.c.st] || '').trim();
+                        if (!code || !name) continue;
+                        if (store && !this.stores.includes(store)) { this.stores.push(store); this.storeGroups[store] = 'C'; sc++; }
+                        const isRen = found.c.type !== -1 && /gia hạn|gia han|extend/i.test(String(row[found.c.type] || ''));
+                        const tier = found.c.tier !== -1 ? this.normTier(row[found.c.tier]) : 'Đồng';
+                        const months = found.c.months !== -1 ? Math.max(1, parseInt(row[found.c.months], 10) || 3) : 3;
+                        const link = found.c.link !== -1 ? String(row[found.c.link] || '').trim() : '';
+                        const note = found.c.note !== -1 ? String(row[found.c.note] || '').trim() : '';
+                        const idx = arr.findIndex(e => String(e.code || '').trim().toUpperCase() === code.toUpperCase());
+                        if (idx !== -1) arr[idx] = { ...arr[idx], name, code, store, tier, months, phase: isRen ? Math.min(3, (arr[idx].phase || 1) + 1) : (arr[idx].phase || 1), startDate, isActive: true, kintoneLink: link || arr[idx].kintoneLink || '', note: note || arr[idx].note || '', id: id++ };
+                        else arr.push({ id: id++, name, code, store, tier, months, phase: isRen ? 2 : 1, startDate, isActive: true, kintoneLink: link, note, imageSrc: '' });
+                        isRen ? rn++ : n++;
+                    }
+                    this.staff = this.dedupe(arr);
+                    this.notice = { err: false, title: `Nhập thành công vào ${this.currentService.short} (sheet "${found.name}")!`, detail: `Thi mới: ${n} | Gia hạn: ${rn} | Cửa hàng mới: ${sc} (mặc định Nhóm C) | Mốc: ${this.formatPeriod(startDate, 3)}` };
+                } catch (err) { this.notice = { err: true, title: 'Lỗi đọc file Excel.', detail: err.message }; }
+                finally { ev.target.value = ''; }
+            };
+            r.readAsArrayBuffer(file);
+        },
+        exportExcel() {
+            const d = today(), sv = this.currentService.short, wb = XLSX.utils.book_new();
+            const kpiRows = [[`THỐNG KÊ KPI ${sv} THEO NHÓM (${d})`], [], ['Cửa Hàng', 'Nhóm', 'Đồng (Thực)', 'Đồng (KPI)', 'Bạc (Thực)', 'Bạc (KPI)', 'Vàng (Thực)', 'Vàng (KPI)', 'Tổng Thực', 'Tổng KPI', 'Chênh Lệch']];
+            this.stores.forEach(s => {
+                const v = TIERS.flatMap(t => [this.stat(s, t.key), this.kpi(s, t.key)]);
+                const tr = v[0] + v[2] + v[4], tk = v[1] + v[3] + v[5];
+                kpiRows.push([s, this.getGroup(s), ...v, tr, tk, tr - tk]);
+            });
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(kpiRows), 'Thong_Ke_KPI');
+            TIERS.forEach(t => {
+                const rows = [
+                    ['STT', 'Số Form', 'Họ tên', 'Cửa hàng', 'Nhóm', 'Hạng', 'Trạng thái', 'Giai đoạn', 'Mốc thời gian nhận', 'Số tháng', 'Ghi chú', 'Link Kintone'],
+                    ...this.list.filter(e => e.tier === t.key).map((e, i) => [
+                        i + 1, e.code, e.name, e.store, this.getGroup(e.store), e.tier, e.isActive ? 'Đang hưởng' : 'Ngưng trợ cấp',
+                        `Đợt ${e.phase}/3 - ${PHASES[e.phase]}`, this.formatPeriod(e.startDate, e.months || 3), e.months || 3, e.note || '', e.kintoneLink || ''
+                    ])
+                ];
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), t.sheet);
+            });
+            XLSX.writeFile(wb, `Bao_cao_KPI_${sv}_${d}.xlsx`);
+        }
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
