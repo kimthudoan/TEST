@@ -16,7 +16,7 @@
             <div class="text-center">
                 <div class="text-3xl mb-1">🔐</div>
                 <h1 class="text-xl font-bold text-gray-800">Hệ thống Event & DVGC</h1>
-                <p class="text-xs text-gray-500 mt-1">Chỉ tài khoản được Admin cho phép hoặc email công ty mới có thể xem dữ liệu.</p>
+                <p class="text-xs text-gray-500 mt-1">Email <b>@aeonfantasy.vn</b> được vào mặc định. Các tài khoản khác cần chờ Admin duyệt.</p>
             </div>
             <div class="space-y-3 text-sm">
                 <div>
@@ -39,7 +39,7 @@
             </div>
             <div class="border-t pt-3 text-center">
                 <button @click="showGateAdmin = !showGateAdmin" class="text-xs text-gray-500 hover:text-gray-800 underline">
-                    {{ showGateAdmin ? 'Ẩn đăng nhập Admin' : 'Bạn là Admin? Đăng nhập trực tiếp' }}
+                    {{ showGateAdmin ? 'Ẩn đăng nhập Admin' : 'Bạn là Admin? Đăng nhập bằng mật khẩu' }}
                 </button>
                 <div v-if="showGateAdmin" class="mt-3 flex gap-2">
                     <input v-model="loginInput" @keyup.enter="loginAdminFromGate" type="password" placeholder="Mật khẩu Admin..."
@@ -73,7 +73,7 @@
                 <div v-if="syncStatus" class="text-xs font-medium px-3 py-1.5 rounded-full border" :class="syncStatusCls">
                     {{ syncStatus }}
                 </div>
-                <button v-if="isAdmin" @click="newAccessEmail = ''; modal = 'access'"
+                <button v-if="isAdmin" @click="newAccessEmail = ''; newBlockedEmail = ''; modal = 'access'"
                         class="text-xs font-semibold px-3 py-1.5 rounded-full border bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200">
                     🛡️ Quyền xem <span v-if="access.pending.length" class="ml-1 px-1.5 py-0.5 rounded-full bg-red-600 text-white">{{ access.pending.length }}</span>
                 </button>
@@ -98,6 +98,7 @@
                 <p class="text-xs text-gray-500 mt-0.5">
                     KPI theo nhóm cửa hàng (S–E), tách riêng từng hạng & đợt trợ cấp
                     <span v-if="!isAdmin" class="ml-1 text-amber-700 font-medium">• Chế độ chỉ xem ({{ viewerEmail }})</span>
+                    <span v-else class="ml-1 text-indigo-700 font-medium">• Đang ở quyền Admin ({{ viewerEmail || 'Mật khẩu' }})</span>
                 </p>
             </div>
             <div class="flex flex-wrap gap-2 text-sm font-medium">
@@ -298,17 +299,18 @@
             </div>
 
             <div>
-                <div class="font-semibold text-gray-700 mb-1">Đã cho phép ({{ access.approved.length }})</div>
+                <div class="font-semibold text-gray-700 mb-1">Đã cho phép mặc định ({{ access.approved.length }})</div>
                 <div class="flex gap-2 mb-2">
                     <input v-model="newAccessEmail" @keyup.enter="addApprovedEmail" placeholder="Thêm email được phép xem..." class="flex-1 border rounded p-2">
                     <button @click="addApprovedEmail" class="bg-emerald-600 text-white px-3 py-2 rounded">Thêm</button>
                 </div>
                 <div v-for="em in access.approved" :key="'a-'+em" class="flex justify-between items-center p-2 border rounded mb-1">
                     <span class="truncate">{{ em }}</span>
-                    <div class="flex gap-1 text-xs">
+                    <div class="flex gap-1 text-xs" v-if="em !== 'd_anh@aeonfantasy.vn'">
                         <button @click="blockEmail(em)" class="text-red-600 px-2 py-1 border border-red-200 rounded hover:bg-red-50">Chặn</button>
                         <button @click="removeApprovedEmail(em)" class="text-gray-500 px-2 py-1 rounded hover:bg-gray-100">Gỡ</button>
                     </div>
+                    <span v-else class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">Super Admin</span>
                 </div>
             </div>
 
@@ -487,7 +489,7 @@ Vue.createApp({
         return {
             hasViewAccess: false, viewerEmail: localStorage.getItem('viewer_email') || '',
             gateMsg: '', gateMsgErr: false, gateLoading: false, canRequestAccess: false, showGateAdmin: false,
-            access: { allowDomain: true, approved: [], pending: [], blocked: [] },
+            access: { allowDomain: true, approved: ['d_anh@aeonfantasy.vn'], admins: ['d_anh@aeonfantasy.vn'], pending: [], blocked: [] },
             newAccessEmail: '', newBlockedEmail: '',
             services: SERVICES, activeService: 'event',
             groups: GROUPS, tiers: TIERS, phases: PHASES, activeTier: 'All', modal: null, isEdit: false, notice: null, copied: false, zoomImg: '',
@@ -594,6 +596,10 @@ Vue.createApp({
                 if (res && res.ok) {
                     this.viewerEmail = em;
                     localStorage.setItem('viewer_email', em);
+                    if (res.isAdmin) {
+                        this.isAdmin = true;
+                        if (res.access) this.access = res.access;
+                    }
                     this.applyData(res.data || {});
                     this.hasViewAccess = true;
                 } else {
@@ -685,7 +691,12 @@ Vue.createApp({
             this.modal = null;
         },
         async saveAccess() {
-            const res = await this.apiPost({ action: 'updateAccess', password: this.adminPass, access: this.access });
+            const res = await this.apiPost({
+                action: 'updateAccess',
+                email: this.viewerEmail,
+                password: this.adminPass,
+                access: this.access
+            });
             if (res && res.ok) this.access = res.access;
             else alert(res?.error || 'Không lưu được quyền xem.');
         },
@@ -706,6 +717,7 @@ Vue.createApp({
             this.saveAccess();
         },
         blockEmail(em) {
+            if (em === 'd_anh@aeonfantasy.vn') return;
             this.access.pending = this.access.pending.filter(x => x !== em);
             this.access.approved = this.access.approved.filter(x => x !== em);
             if (!this.access.blocked.includes(em)) this.access.blocked.push(em);
@@ -713,7 +725,7 @@ Vue.createApp({
         },
         addBlockedEmail() {
             const em = this.newBlockedEmail.trim().toLowerCase();
-            if (!em || !em.includes('@')) return;
+            if (!em || !em.includes('@') || em === 'd_anh@aeonfantasy.vn') return;
             this.newBlockedEmail = '';
             this.blockEmail(em);
         },
@@ -722,13 +734,13 @@ Vue.createApp({
             this.saveAccess();
         },
         saveCloud(key, value) {
-            if (this._loadingCloud || !this.isAdmin || !this.adminPass) return;
+            if (this._loadingCloud || !this.isAdmin) return;
             this._saveTimers = this._saveTimers || {};
             clearTimeout(this._saveTimers[key]);
             this.syncState = 'loading';
             this.syncStatus = '⏳ Đang lưu lên Google Sheets...';
             this._saveTimers[key] = setTimeout(() => {
-                this.apiPost({ key, value, password: this.adminPass })
+                this.apiPost({ key, value, email: this.viewerEmail, password: this.adminPass })
                 .then(res => {
                     if (res && res.ok) { this.syncState = 'ok'; this.syncStatus = '✅ Đã lưu lên Google Sheets'; }
                     else { this.syncState = 'err'; this.syncStatus = '⚠️ Lưu lỗi: ' + (res.error || 'Không rõ'); }
