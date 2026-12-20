@@ -10,18 +10,23 @@
 </head>
 <body class="bg-gray-100 p-4 md:p-6">
 <div id="app" class="max-w-7xl mx-auto bg-white rounded-lg shadow-md p-6">
-    <!-- Chuyển đổi Dịch vụ chính (Event / DVGC) -->
-    <div class="flex flex-wrap gap-2 mb-5 pb-4 border-b">
-        <button v-for="sv in services" :key="sv.key" @click="switchService(sv.key)"
-                class="px-5 py-2.5 rounded-lg text-sm font-bold transition flex items-center gap-2 border"
-                :class="activeService === sv.key ? sv.activeCls : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
-            <span>{{ sv.icon }}</span>
-            <span>{{ sv.label }}</span>
-            <span class="px-2 py-0.5 rounded-full text-xs"
-                  :class="activeService === sv.key ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'">
-                {{ staffByService[sv.key].length }}
-            </span>
-        </button>
+    <!-- Chuyển đổi Dịch vụ (Event / DVGC) + Trạng thái đồng bộ -->
+    <div class="flex flex-wrap justify-between items-center gap-2 mb-5 pb-4 border-b">
+        <div class="flex flex-wrap gap-2">
+            <button v-for="sv in services" :key="sv.key" @click="switchService(sv.key)"
+                    class="px-5 py-2.5 rounded-lg text-sm font-bold transition flex items-center gap-2 border"
+                    :class="activeService === sv.key ? sv.activeCls : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
+                <span>{{ sv.icon }}</span>
+                <span>{{ sv.label }}</span>
+                <span class="px-2 py-0.5 rounded-full text-xs"
+                      :class="activeService === sv.key ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'">
+                    {{ staffByService[sv.key].length }}
+                </span>
+            </button>
+        </div>
+        <div v-if="syncStatus" class="text-xs font-medium px-3 py-1.5 rounded-full border" :class="syncStatusCls">
+            {{ syncStatus }}
+        </div>
     </div>
 
     <!-- Header -->
@@ -203,7 +208,7 @@
         </table>
     </div>
 
-    <!-- MODAL: Cửa hàng & nhóm (dùng chung) -->
+    <!-- MODAL: Cửa hàng & nhóm -->
     <div v-if="modal === 'store'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-lg max-w-lg w-full p-6 shadow-xl text-sm">
             <h2 class="text-lg font-bold mb-1">Quản lý Cửa Hàng & Nhóm KPI ({{ stores.length }})</h2>
@@ -268,7 +273,7 @@
         </div>
     </div>
 
-    <!-- MODAL: KPI theo nhóm (riêng cho từng dịch vụ) -->
+    <!-- MODAL: KPI theo nhóm -->
     <div v-if="modal === 'kpi'" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-lg max-w-2xl w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto">
             <h2 class="text-lg font-bold mb-1">Thiết Lập KPI {{ currentService.short }} Theo Nhóm Cửa Hàng</h2>
@@ -319,6 +324,8 @@
 </div>
 
 <script>
+const API_URL = 'https://script.google.com/macros/s/AKfycby72c2uWGMocKOu1qjHWl_hEwgrhjZ0BquAsTxfUE86vh-uHV28qmOGe4B1TGj8OLybXQ/exec';
+
 const SERVICES = [
     { key: 'event', label: 'Dịch vụ Event', short: 'EVENT', icon: '🎉', activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm' },
     { key: 'dvgc',  label: 'Dịch vụ DVGC',  short: 'DVGC',  icon: '🎮', activeCls: 'bg-teal-600 text-white border-teal-600 shadow-sm' }
@@ -354,6 +361,7 @@ Vue.createApp({
         return {
             services: SERVICES, activeService: 'event',
             groups: GROUPS, tiers: TIERS, phases: PHASES, activeTier: 'All', modal: null, isEdit: false, notice: null, copied: false, zoomImg: '',
+            syncStatus: '', syncState: 'idle',
             stores: ['Cửa hàng Hà Đông', 'Cửa hàng Cầu Giấy', 'Cửa hàng Quận 1'],
             storeGroups: { 'Cửa hàng Hà Đông': 'A', 'Cửa hàng Cầu Giấy': 'B', 'Cửa hàng Quận 1': 'S' },
             groupKpisByService: { event: defKpis(), dvgc: defKpis() },
@@ -366,6 +374,12 @@ Vue.createApp({
         };
     },
     computed: {
+        syncStatusCls() {
+            if (this.syncState === 'ok') return 'bg-green-50 text-green-700 border-green-200';
+            if (this.syncState === 'err') return 'bg-red-50 text-red-700 border-red-200';
+            if (this.syncState === 'loading') return 'bg-blue-50 text-blue-700 border-blue-200';
+            return 'bg-gray-50 text-gray-600 border-gray-200';
+        },
         currentService() { return SERVICES.find(s => s.key === this.activeService) || SERVICES[0]; },
         staff: {
             get() { return this.staffByService[this.activeService]; },
@@ -406,7 +420,7 @@ Vue.createApp({
             )].join('\n\n');
         }
     },
-    mounted() {
+    async mounted() {
         const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
         if (read(LS.stores)) this.stores = read(LS.stores);
         if (read(LS.storeGroups)) this.storeGroups = read(LS.storeGroups);
@@ -415,17 +429,71 @@ Vue.createApp({
         if (read(LS.eventKpis)) this.groupKpisByService.event = { ...defKpis(), ...read(LS.eventKpis) };
         if (read(LS.dvgcKpis)) this.groupKpisByService.dvgc = { ...defKpis(), ...read(LS.dvgcKpis) };
         this.syncGroups();
+
+        if (API_URL && API_URL.startsWith('https://')) {
+            this.syncState = 'loading';
+            this.syncStatus = '⏳ Đang tải từ Google Sheets...';
+            try {
+                const res = await fetch(API_URL);
+                const json = await res.json();
+                const d = json.data || {};
+                this._loadingCloud = true;
+                if (d.stores) this.stores = d.stores;
+                if (d.storeGroups) this.storeGroups = d.storeGroups;
+                if (d.event) this.staffByService.event = this.dedupe(d.event).map(e => ({ note: '', ...e }));
+                if (d.dvgc) this.staffByService.dvgc = this.dedupe(d.dvgc).map(e => ({ note: '', ...e }));
+                if (d.eventKpis) this.groupKpisByService.event = { ...defKpis(), ...d.eventKpis };
+                if (d.dvgcKpis) this.groupKpisByService.dvgc = { ...defKpis(), ...d.dvgcKpis };
+                this.syncGroups();
+                this.syncState = 'ok';
+                this.syncStatus = '✅ Đã đồng bộ Google Sheets';
+                setTimeout(() => { this._loadingCloud = false; }, 300);
+            } catch (err) {
+                console.warn('Chưa tải được dữ liệu Google Sheets:', err);
+                this.syncState = 'err';
+                this.syncStatus = '⚠️ Chưa kết nối được Sheet';
+            }
+        }
         if (this.isFirstDay) { this.copied = false; this.modal = 'renewal'; }
     },
     watch: {
-        stores: { deep: true, handler(v) { localStorage.setItem(LS.stores, JSON.stringify(v)); this.syncGroups(); } },
-        storeGroups: { deep: true, handler(v) { localStorage.setItem(LS.storeGroups, JSON.stringify(v)); } },
-        'groupKpisByService.event': { deep: true, handler(v) { localStorage.setItem(LS.eventKpis, JSON.stringify(v)); } },
-        'groupKpisByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgcKpis, JSON.stringify(v)); } },
-        'staffByService.event': { deep: true, handler(v) { localStorage.setItem(LS.event, JSON.stringify(v)); } },
-        'staffByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgc, JSON.stringify(v)); } }
+        stores: { deep: true, handler(v) { localStorage.setItem(LS.stores, JSON.stringify(v)); this.syncGroups(); this.saveCloud('stores', v); } },
+        storeGroups: { deep: true, handler(v) { localStorage.setItem(LS.storeGroups, JSON.stringify(v)); this.saveCloud('storeGroups', v); } },
+        'groupKpisByService.event': { deep: true, handler(v) { localStorage.setItem(LS.eventKpis, JSON.stringify(v)); this.saveCloud('eventKpis', v); } },
+        'groupKpisByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgcKpis, JSON.stringify(v)); this.saveCloud('dvgcKpis', v); } },
+        'staffByService.event': { deep: true, handler(v) { localStorage.setItem(LS.event, JSON.stringify(v)); this.saveCloud('event', v); } },
+        'staffByService.dvgc':  { deep: true, handler(v) { localStorage.setItem(LS.dvgc, JSON.stringify(v)); this.saveCloud('dvgc', v); } }
     },
     methods: {
+        saveCloud(key, value) {
+            if (this._loadingCloud || !API_URL || !API_URL.startsWith('https://')) return;
+            this._saveTimers = this._saveTimers || {};
+            clearTimeout(this._saveTimers[key]);
+            this.syncState = 'loading';
+            this.syncStatus = '⏳ Đang lưu lên Google Sheets...';
+            this._saveTimers[key] = setTimeout(() => {
+                fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ key, value })
+                })
+                .then(r => r.json())
+                .then(res => {
+                    if (res && res.ok) {
+                        this.syncState = 'ok';
+                        this.syncStatus = '✅ Đã lưu lên Google Sheets';
+                    } else {
+                        this.syncState = 'err';
+                        this.syncStatus = '⚠️ Lưu lỗi: ' + (res.error || 'Không rõ');
+                    }
+                })
+                .catch(err => {
+                    console.warn('Lỗi lưu Google Sheets:', err);
+                    this.syncState = 'err';
+                    this.syncStatus = '⚠️ Mất kết nối Google Sheets';
+                });
+            }, 400);
+        },
         switchService(key) {
             this.activeService = key;
             this.activeTier = 'All';
